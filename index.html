@@ -1,0 +1,2995 @@
+```html
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>FletePro SCZ - Calculadora de Tarifas, GPS y Registro QR</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+    <!-- Leaflet CSS & JS (OpenStreetMap sin API Key) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        * {
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #090d16;
+            color: #f8fafc;
+            overflow-x: hidden;
+        }
+
+        /* Estilo oscuro elegante para los mosaicos de OpenStreetMap */
+        .dark-map-tiles {
+            filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(94%);
+        }
+
+        /* Personalización de controles Leaflet */
+        .leaflet-control-attribution {
+            background: rgba(15, 23, 42, 0.85) !important;
+            color: #94a3b8 !important;
+            font-size: 10px !important;
+            border-top-left-radius: 8px;
+        }
+        .leaflet-control-attribution a {
+            color: #fbbf24 !important;
+        }
+        .leaflet-control-zoom a {
+            background-color: #0f172a !important;
+            color: #f8fafc !important;
+            border-color: #334155 !important;
+        }
+
+        /* Pines personalizados para paradas A1, B1, A2, B2... */
+        .custom-pin {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 34px;
+            height: 34px;
+            padding: 0 7px;
+            border-radius: 9999px;
+            font-weight: 800;
+            font-size: 11px;
+            color: #fff;
+            border: 2.5px solid #ffffff;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+            transition: transform 0.15s ease;
+        }
+        .pin-pickup {
+            background: linear-gradient(135deg, #10b981, #047857);
+        }
+        .pin-dropoff {
+            background: linear-gradient(135deg, #ef4444, #b91c1c);
+        }
+        .pin-active-pulse {
+            box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.55), 0 4px 12px rgba(0, 0, 0, 0.75);
+            transform: scale(1.08);
+        }
+
+        /* Marcador GPS en tiempo real (Punto azul pulsante) */
+        .gps-user-dot {
+            width: 18px;
+            height: 18px;
+            background: #38bdf8;
+            border: 3px solid #ffffff;
+            border-radius: 50%;
+            box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.35), 0 2px 8px rgba(0, 0, 0, 0.6);
+            animation: gpsPulse 2s infinite;
+        }
+        @keyframes gpsPulse {
+            0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.7), 0 2px 8px rgba(0, 0, 0, 0.6); }
+            70% { box-shadow: 0 0 0 15px rgba(56, 189, 248, 0), 0 2px 8px rgba(0, 0, 0, 0.6); }
+            100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0), 0 2px 8px rgba(0, 0, 0, 0.6); }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-950 text-slate-100 select-none">
+
+    <!-- Contenedor de Notificaciones Flotantes (Reemplazo seguro de alert/confirm) -->
+    <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] w-[92%] max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+    <!-- Banner Superior de Modo Auditoría (Se muestra al escanear un Código QR con historial) -->
+    <div id="audit-mode-banner" class="hidden bg-emerald-950 border-b border-emerald-500/40 px-4 py-3 z-50">
+        <div class="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+                <div class="p-2 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-black text-sm">
+                    ✓ QR
+                </div>
+                <div>
+                    <p class="text-xs font-extrabold text-emerald-300 uppercase tracking-wider">Reporte Verificado vía QR (Solo Lectura)</p>
+                    <p id="audit-banner-subtitle" class="text-[11px] text-slate-300">Visualizando historial de ingresos sincronizado</p>
+                </div>
+            </div>
+            <button id="btn-exit-audit-mode" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition active:scale-95">
+                Volver a Mi App
+            </button>
+        </div>
+    </div>
+
+    <!-- Header Principal -->
+    <header id="main-header" class="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40 px-3 sm:px-4 pt-3 pb-2.5">
+        <div class="max-w-3xl mx-auto space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                    <div class="bg-amber-500 text-slate-950 p-2 rounded-xl shadow-lg shadow-amber-500/20 flex items-center justify-center">
+                        <!-- Icono Camión SVG -->
+                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/>
+                            <path d="M15 18H9"/>
+                            <path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/>
+                            <circle cx="17" cy="18" r="2"/>
+                            <circle cx="7" cy="18" r="2"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <h1 class="font-extrabold text-base tracking-tight text-white leading-tight">FletePro <span class="text-amber-400">SCZ</span></h1>
+                        <p class="text-[11px] text-slate-400 font-medium">GPS en Vivo • Rutas • Libro Inmutable QR</p>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button id="btn-reset-route" title="Limpiar / Nueva Carrera en esta pestaña" class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs font-semibold transition active:scale-95">
+                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                        <span class="hidden sm:inline">Nueva Carrera</span>
+                    </button>
+                    <button id="btn-toggle-settings" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 text-xs font-bold transition active:scale-95">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="4" x2="20" y1="21" y2="21"/><line x1="4" x2="20" y1="3" y2="3"/><line x1="4" x2="20" y1="12" y2="12"/><circle cx="14" cy="3" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="21" r="2"/></svg>
+                        <span>Tarifas</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Barra de Navegación: 3 Pestañas Simultáneas (Carrera 1, Carrera 2 y Registro & QR) -->
+            <div class="grid grid-cols-3 gap-1.5 bg-slate-950 p-1 rounded-2xl border border-slate-800">
+                <button id="tab-trip-1" data-trip="trip1" class="trip-tab-btn flex items-center justify-between px-2.5 py-2.5 rounded-xl text-xs font-extrabold transition bg-amber-500 text-slate-950 shadow-md">
+                    <span class="truncate">🚚 Carrera 1</span>
+                    <span id="tab-badge-trip1" class="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-slate-950/20 text-slate-950 shrink-0">Bs 0</span>
+                </button>
+
+                <button id="tab-trip-2" data-trip="trip2" class="trip-tab-btn flex items-center justify-between px-2.5 py-2.5 rounded-xl text-xs font-bold transition text-slate-400 hover:text-white">
+                    <span class="truncate">📋 Carrera 2</span>
+                    <span id="tab-badge-trip2" class="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-slate-800 text-slate-300 shrink-0">Bs 0</span>
+                </button>
+
+                <button id="tab-ledger" data-trip="ledger" class="trip-tab-btn flex items-center justify-between px-2.5 py-2.5 rounded-xl text-xs font-bold transition text-slate-400 hover:text-white">
+                    <span class="truncate">🔒 Registro & QR</span>
+                    <span id="tab-badge-ledger" class="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 shrink-0">0</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 1 Y 2: CALCULADORA Y NAVEGACIÓN DE CARRERAS (CARRERA 1 Y 2)     -->
+    <!-- ===================================================================== -->
+    <main id="view-trips-workspace" class="flex-1 max-w-3xl w-full mx-auto flex flex-col pb-12">
+
+        <!-- Panel Dinámico de Itinerario Secuencial Intercalado (A1 -> B1 -> A2 -> B2...) -->
+        <section class="p-3 sm:p-4 bg-slate-900 border-b border-slate-800/80 space-y-3 z-30">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <span id="current-trip-title" class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                        Itinerario Carrera 1 (Orden exacto: A1 → B1 → A2 → B2)
+                    </span>
+                </div>
+
+                <!-- Botones para añadir Tramo completo (A+B), solo Recogida (A) o solo Entrega (B) -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <button id="btn-add-pair" class="text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 flex items-center gap-1 transition active:scale-95">
+                        <span>+ Tramo (A + B)</span>
+                    </button>
+                    <button id="btn-add-pickup" class="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 transition active:scale-95">
+                        <span>+ Recogida (A)</span>
+                    </button>
+                    <button id="btn-add-dropoff" class="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 flex items-center gap-1 transition active:scale-95">
+                        <span>+ Entrega (B)</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Lista Secuencial Única de Paradas -->
+            <div id="waypoints-list" class="space-y-2"></div>
+
+            <!-- Indicador de punto activo para toque directo en el mapa -->
+            <div class="flex items-center justify-between px-2.5 text-[11px] bg-slate-950/80 rounded-xl p-2 border border-slate-800/80">
+                <span class="text-slate-400">👆 Al tocar el mapa se fijará:</span>
+                <span id="active-map-target-badge" class="font-extrabold px-2.5 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                    A1 (Recogida 1)
+                </span>
+            </div>
+        </section>
+
+        <!-- Contenedor del Mapa Interactivo Leaflet (Santa Cruz de la Sierra) -->
+        <section class="relative w-full h-[38vh] min-h-[280px] max-h-[430px] border-b border-slate-800 z-10">
+            <div id="map" class="w-full h-full"></div>
+
+            <!-- Badge flotante de estado de ruta -->
+            <div id="route-status-badge" class="hidden absolute bottom-3 left-3 z-[400] bg-slate-900/95 backdrop-blur-md border border-slate-700 px-3 py-1.5 rounded-xl shadow-lg flex items-center gap-2 text-xs">
+                <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+                <span id="route-status-text" class="text-slate-200 font-medium">Calculando ruta OSRM...</span>
+            </div>
+
+            <!-- Controles Flotantes sobre el Mapa (Mi GPS en Vivo + Encuadrar Ruta) -->
+            <div class="absolute bottom-3 right-3 z-[400] flex flex-col gap-2">
+                <button id="btn-live-gps" title="Ver y seguir mi ubicación GPS en tiempo real" class="bg-slate-900/95 hover:bg-slate-800 text-sky-400 border border-slate-700 px-3 py-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-xs font-extrabold transition active:scale-95">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+                    <span id="btn-live-gps-label">Mi GPS</span>
+                </button>
+
+                <button id="btn-fit-bounds" title="Centrar ruta completa en pantalla" class="hidden bg-slate-900/95 hover:bg-slate-800 text-slate-200 border border-slate-700 p-2.5 rounded-xl shadow-lg flex items-center justify-center transition active:scale-95">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+                </button>
+            </div>
+        </section>
+
+        <!-- GUÍA DE NAVEGACIÓN PASO A PASO ("POR DÓNDE IR") + GOOGLE MAPS / WAZE -->
+        <section id="navigation-guide-section" class="hidden px-3 sm:px-4 pt-3">
+            <div class="bg-slate-900 border border-sky-500/40 rounded-2xl overflow-hidden shadow-lg">
+                <div class="px-3.5 py-3 bg-sky-950/35 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <div class="p-1.5 rounded-xl bg-sky-500/20 text-sky-400 font-bold text-xs">🧭</div>
+                        <div>
+                            <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Guía de Ruta: Por Dónde Ir</h3>
+                            <p id="nav-approach-summary" class="text-[10px] text-sky-300 font-medium">Indicaciones calle por calle listas</p>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <a id="btn-open-gmaps" href="#" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] flex items-center gap-1 shadow transition active:scale-95">
+                            <span>Google Maps</span>
+                        </a>
+                        <a id="btn-open-waze" href="#" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-[11px] flex items-center gap-1 shadow transition active:scale-95">
+                            <span>Waze</span>
+                        </a>
+                        <button id="btn-toggle-nav-steps" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold transition">
+                            <span id="nav-steps-btn-text">Ver Calles</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Lista desplegable de instrucciones paso a paso -->
+                <div id="nav-steps-list" class="hidden max-h-64 overflow-y-auto divide-y divide-slate-800/80 bg-slate-950/80"></div>
+            </div>
+        </section>
+
+        <!-- Tarjeta Principal de Métricas, Control de Espera, Extras y Cotización -->
+        <section class="px-3 sm:px-4 pt-4 space-y-4">
+
+            <!-- Métricas de Ruta (Distancia, Conducción y Paradas) -->
+            <div class="grid grid-cols-3 gap-2.5">
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col justify-between">
+                    <span class="text-[10px] uppercase tracking-wider font-bold text-sky-400">🛣️ Distancia</span>
+                    <p class="text-lg font-extrabold text-white mt-1"><span id="display-distance">0.0</span> <span class="text-xs font-normal text-slate-400">km</span></p>
+                </div>
+
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col justify-between">
+                    <span class="text-[10px] uppercase tracking-wider font-bold text-purple-400">⏱️ Conducción</span>
+                    <p class="text-lg font-extrabold text-white mt-1"><span id="display-duration">0</span> <span class="text-xs font-normal text-slate-400">min</span></p>
+                </div>
+
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col justify-between">
+                    <span class="text-[10px] uppercase tracking-wider font-bold text-amber-400">📍 Paradas</span>
+                    <p class="text-lg font-extrabold text-white mt-1"><span id="display-stops-count">2</span> <span class="text-xs font-normal text-slate-400">pts</span></p>
+                </div>
+            </div>
+
+            <!-- CONTROL DE ESPERA EN PARADA (CON 12 MINUTOS GRATIS DE CORTESÍA) -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-3 shadow-lg">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h3 class="text-xs font-extrabold uppercase tracking-wider text-cyan-400">⏳ Control de Espera al Llegar</h3>
+                        <p class="text-[10px] text-slate-400">Primeros <span id="label-free-wait-mins">12</span> min gratis • Luego Bs <span id="label-wait-rate">1.00</span>/min</p>
+                    </div>
+
+                    <select id="wait-policy-select" class="bg-slate-950 border border-slate-700 text-[11px] font-semibold text-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-cyan-500">
+                        <option value="per_stop">12 min gratis por parada</option>
+                        <option value="total_trip">12 min gratis en toda la carrera</option>
+                    </select>
+                </div>
+
+                <!-- Selector de Parada Activa para el Cronómetro -->
+                <div class="flex items-center gap-2 bg-slate-950 p-2 rounded-xl border border-slate-800">
+                    <span class="text-[11px] text-slate-400 font-medium shrink-0">Esperando en:</span>
+                    <select id="wait-stop-selector" class="bg-slate-900 border border-slate-700 text-xs font-bold text-cyan-300 rounded-lg px-2.5 py-1.5 flex-1 focus:outline-none">
+                        <option value="A1">A1 - Recogida 1</option>
+                        <option value="B1">B1 - Entrega 1</option>
+                    </select>
+                    <div class="text-right shrink-0">
+                        <span class="text-[10px] text-slate-400 block">Acumulado otras</span>
+                        <span id="wait-accumulated-badge" class="text-xs font-bold text-amber-400">0 min (Bs 0.00)</span>
+                    </div>
+                </div>
+
+                <!-- Display Principal del Cronómetro y Barra de Cortesía -->
+                <div id="wait-status-card" class="bg-slate-950 border border-emerald-500/30 rounded-2xl p-3.5 transition-colors duration-300">
+                    <div class="flex items-center justify-between gap-2">
+                        <div>
+                            <span id="wait-state-pill" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                Tiempo de cortesía gratis
+                            </span>
+                            <div class="flex items-baseline gap-2 mt-1">
+                                <span id="wait-timer-display" class="text-3xl font-black tracking-tight font-mono text-white">00:00</span>
+                                <span id="wait-substatus-text" class="text-xs font-semibold text-emerald-400">Quedan 12:00 gratis</span>
+                            </div>
+                        </div>
+
+                        <div class="text-right">
+                            <span class="text-[10px] uppercase font-bold text-slate-400 block">Cobro Espera</span>
+                            <span class="text-xl font-black text-white">Bs <span id="wait-total-cost-display">0.00</span></span>
+                            <span id="wait-paid-mins-label" class="text-[10px] text-slate-400 block">0 min pagados</span>
+                        </div>
+                    </div>
+
+                    <!-- Barra visual de progreso de los 12 minutos gratis -->
+                    <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden mt-3">
+                        <div id="wait-progress-bar" class="h-full bg-emerald-400 transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <!-- Controles del Cronómetro -->
+                <div class="grid grid-cols-12 gap-2">
+                    <button id="btn-wait-toggle" class="col-span-6 flex items-center justify-center gap-1.5 py-3 px-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs shadow-lg shadow-cyan-500/20 transition active:scale-95">
+                        <span id="text-wait-toggle">▶ Iniciar Espera (Llegué)</span>
+                    </button>
+
+                    <button id="btn-wait-save-stop" title="Guardar espera de esta parada" class="col-span-4 flex items-center justify-center gap-1 py-3 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 font-bold text-xs transition active:scale-95">
+                        <span>✓ Guardar Parada</span>
+                    </button>
+
+                    <button id="btn-wait-reset" title="Reiniciar cronómetro actual" class="col-span-2 flex items-center justify-center py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs transition active:scale-95">
+                        ↺
+                    </button>
+                </div>
+
+                <!-- Cotización Rápida Manual de Espera -->
+                <div class="flex items-center justify-between pt-1.5 border-t border-slate-800/80 text-xs">
+                    <span class="text-slate-400 text-[11px]">¿Cotizar espera estimada manual (min)?</span>
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" id="btn-manual-wait-minus" class="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold flex items-center justify-center">-</button>
+                        <input type="number" id="input-manual-wait-mins" min="0" value="0" class="w-14 bg-slate-950 border border-slate-700 rounded-xl py-1.5 px-1.5 text-center text-xs font-bold text-white focus:outline-none focus:border-cyan-500 select-text">
+                        <button type="button" id="btn-manual-wait-plus" class="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold flex items-center justify-center">+</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Extras Rápidos del Viaje -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Extras de la Carrera</span>
+                    <span id="active-multiplier-badge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300">Tarifa Normal (1.0x)</span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label class="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer hover:border-slate-700 transition">
+                        <div>
+                            <p class="text-xs font-semibold text-slate-200">💪 Ayudante</p>
+                            <p class="text-[10px] text-slate-400">+Bs <span id="label-helper-fee">20</span></p>
+                        </div>
+                        <input type="checkbox" id="toggle-helper" class="w-4 h-4 accent-amber-500 rounded cursor-pointer">
+                    </label>
+
+                    <label class="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer hover:border-slate-700 transition">
+                        <div>
+                            <p class="text-xs font-semibold text-slate-200">🌧️ Pico / Lluvia</p>
+                            <p class="text-[10px] text-slate-400">x<span id="label-surge-mult">1.25</span></p>
+                        </div>
+                        <input type="checkbox" id="toggle-surge" class="w-4 h-4 accent-amber-500 rounded cursor-pointer">
+                    </label>
+
+                    <label class="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer hover:border-slate-700 transition">
+                        <div>
+                            <p class="text-xs font-semibold text-slate-200">🔄 Ida y Vuelta</p>
+                            <p class="text-[10px] text-slate-400">Doble dist.</p>
+                        </div>
+                        <input type="checkbox" id="toggle-roundtrip" class="w-4 h-4 accent-amber-500 rounded cursor-pointer">
+                    </label>
+                </div>
+            </div>
+
+            <!-- PRECIO SUGERIDO A COBRAR AL CLIENTE (Hero Card) -->
+            <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-500 via-amber-500 to-orange-600 p-5 text-slate-950 shadow-xl shadow-amber-500/15">
+                <div class="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <div class="flex items-center gap-1.5 mb-1">
+                            <span class="px-2 py-0.5 rounded-lg bg-slate-950/15 text-slate-950 text-[11px] font-bold uppercase tracking-wider">Cotización Final</span>
+                        </div>
+                        <p class="text-xs font-bold text-slate-900/80">Precio Sugerido al Cliente</p>
+                        <div class="flex items-baseline gap-1.5 mt-0.5">
+                            <span class="text-2xl font-extrabold">Bs</span>
+                            <span id="display-total-price" class="text-5xl font-black tracking-tight">0.00</span>
+                        </div>
+                        <p id="price-breakdown-summary" class="text-[11px] font-semibold text-slate-900/90 mt-1">
+                            Fija al menos un Punto A y un Punto B
+                        </p>
+                    </div>
+
+                    <button id="btn-copy-whatsapp" class="w-full sm:w-auto flex items-center justify-center gap-2 bg-slate-950 hover:bg-slate-900 text-white font-bold text-sm px-5 py-3.5 rounded-2xl shadow-lg transition active:scale-95 shrink-0">
+                        <span class="text-emerald-400 text-base">💬</span>
+                        <span id="btn-whatsapp-label">Copiar Carrera 1 p/ WhatsApp</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- BOTÓN DE SELLADO INMUTABLE: COMPLETAR Y GUARDAR CARRERA EN EL REGISTRO -->
+            <div class="bg-slate-900 border border-emerald-500/40 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-lg">
+                <div class="flex items-start gap-2.5">
+                    <div class="p-2 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-bold shrink-0">
+                        🔒
+                    </div>
+                    <div>
+                        <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">¿Carrera Finalizada y Cobrada?</h3>
+                        <p class="text-[11px] text-slate-400">Guárdala en el registro protegido (no se puede borrar) y actualiza el Código QR al instante.</p>
+                    </div>
+                </div>
+                <button id="btn-complete-trip" class="w-full sm:w-auto px-4 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 transition active:scale-95 shrink-0">
+                    <span>✓ Completar y Guardar Ingreso</span>
+                </button>
+            </div>
+
+            <!-- Desglose Financiero Interno (Dueño / Chofer / Combustible) -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+                <button id="btn-toggle-finance" class="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-slate-800/50 transition">
+                    <div>
+                        <h3 class="text-sm font-bold text-white">💰 Desglose Interno (Dueño / Chofer)</h3>
+                        <p class="text-[11px] text-slate-400">Combustible, ganancia neta y reparto 50/50</p>
+                    </div>
+                    <span id="icon-finance-chevron" class="text-slate-400 font-bold text-sm transition-transform duration-200">▼</span>
+                </button>
+
+                <div id="finance-panel" class="hidden px-4 pb-4 pt-1 border-t border-slate-800/80 space-y-3">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
+                        <div class="bg-slate-950 p-3 rounded-xl border border-slate-800">
+                            <p class="text-[11px] text-slate-400">Gasto Combustible</p>
+                            <p class="text-sm font-bold text-rose-400 mt-0.5">- Bs <span id="fin-fuel-cost">0.00</span></p>
+                            <p class="text-[10px] text-slate-500 mt-0.5"><span id="fin-liters">0.00</span> L est.</p>
+                        </div>
+
+                        <div class="bg-slate-950 p-3 rounded-xl border border-slate-800">
+                            <p class="text-[11px] text-slate-400">Ganancia Neta</p>
+                            <p class="text-sm font-bold text-emerald-400 mt-0.5">Bs <span id="fin-net-profit">0.00</span></p>
+                            <p class="text-[10px] text-slate-500 mt-0.5">Libre de gasolina</p>
+                        </div>
+
+                        <div class="bg-slate-950 p-3 rounded-xl border border-slate-800">
+                            <p class="text-[11px] text-slate-400">Dueño (50%)</p>
+                            <p class="text-sm font-bold text-amber-400 mt-0.5">Bs <span id="fin-owner-share">0.00</span></p>
+                            <p class="text-[10px] text-slate-500 mt-0.5">Mantenimiento/Veh.</p>
+                        </div>
+
+                        <div class="bg-slate-950 p-3 rounded-xl border border-slate-800">
+                            <p class="text-[11px] text-slate-400">Chofer (50%)</p>
+                            <p class="text-sm font-bold text-sky-400 mt-0.5">Bs <span id="fin-driver-share">0.00</span></p>
+                            <p class="text-[10px] text-slate-500 mt-0.5">+ Ayudante si aplica</p>
+                        </div>
+                    </div>
+
+                    <div class="text-[11px] text-slate-400 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/60 flex items-center justify-between">
+                        <span>Rendimiento configurado: <strong id="fin-config-summary" class="text-slate-200">10 km/L @ Bs 3.74/L</strong></span>
+                        <button onclick="openSettingsModal()" class="text-amber-400 hover:underline font-semibold">Editar</button>
+                    </div>
+                </div>
+            </div>
+
+        </section>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- VISTA 3: REGISTRO INMUTABLE DE INGRESOS & CÓDIGO QR DINÁMICO          -->
+    <!-- ===================================================================== -->
+    <section id="view-ledger-qr" class="hidden flex-1 max-w-3xl w-full mx-auto px-3 sm:px-4 pt-4 pb-12 space-y-4">
+
+        <!-- Encabezado de Seguridad Inmutable -->
+        <div class="bg-slate-900 border border-emerald-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="p-2.5 rounded-2xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-lg shrink-0">
+                    🛡️
+                </div>
+                <div>
+                    <h2 id="ledger-main-title" class="text-sm sm:text-base font-extrabold text-white">Libro Mayor Inmutable de Ingresos</h2>
+                    <p class="text-xs text-slate-400">Cada carrera completada queda sellada con folio correlativo y sin opción de borrado.</p>
+                </div>
+            </div>
+            <span class="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[10px] font-bold text-emerald-400">
+                🔒 PROTEGIDO
+            </span>
+        </div>
+
+        <!-- Tarjetas Resumen Financiero Histórico -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Ingreso Bruto Total</span>
+                <p class="text-xl font-black text-amber-400 mt-1">Bs <span id="ledger-stat-gross">0.00</span></p>
+                <span class="text-[10px] text-slate-400 block mt-0.5"><span id="ledger-stat-count">0</span> carreras realizadas</span>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Ingresos de Hoy</span>
+                <p class="text-xl font-black text-white mt-1">Bs <span id="ledger-stat-today">0.00</span></p>
+                <span class="text-[10px] text-emerald-400 block mt-0.5"><span id="ledger-stat-today-count">0</span> hoy • <span id="ledger-stat-km">0.0</span> km</span>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Dueño (50% Neto)</span>
+                <p class="text-xl font-black text-emerald-400 mt-1">Bs <span id="ledger-stat-owner">0.00</span></p>
+                <span class="text-[10px] text-slate-500 block mt-0.5">Libre de combustible</span>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Chofer (50% Neto)</span>
+                <p class="text-xl font-black text-sky-400 mt-1">Bs <span id="ledger-stat-driver">0.00</span></p>
+                <span class="text-[10px] text-slate-500 block mt-0.5">Gasolina: Bs <span id="ledger-stat-fuel">0.00</span></span>
+            </div>
+        </div>
+
+        <!-- Tarjeta del Código QR Dinámico Auto-actualizable (Generado nativamente en Canvas) -->
+        <div id="qr-share-card" class="bg-slate-900 border border-amber-500/40 rounded-3xl p-4 sm:p-5 shadow-xl">
+            <div class="flex flex-col sm:flex-row items-center gap-5">
+                <!-- Contenedor Canvas QR con fondo blanco puro -->
+                <div class="bg-white p-3.5 rounded-2xl shadow-lg shrink-0 flex flex-col items-center">
+                    <canvas id="dynamic-qr-canvas" width="220" height="220" class="block rounded-lg"></canvas>
+                    <span id="qr-version-tag" class="text-[10px] font-black text-slate-900 mt-1.5 tracking-wider uppercase">0 CARRERAS • BS 0</span>
+                </div>
+
+                <!-- Explicación y Botones de Compartir -->
+                <div class="flex-1 space-y-3 text-center sm:text-left">
+                    <div>
+                        <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                            📲 QR Dinámico Auto-Actualizable
+                        </span>
+                        <h3 class="text-base font-extrabold text-white mt-1.5">Escanea o Comparte Todo el Historial</h3>
+                        <p class="text-xs text-slate-300 leading-relaxed mt-1">
+                            Este Código QR guarda <strong>todas las carreras realizadas hasta ahora</strong>. Cada vez que guardas una carrera nueva, el QR se actualiza automáticamente para que cualquier persona que lo escanee vea todos los registros anteriores y los totales.
+                        </p>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                        <button id="btn-share-qr" class="px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/20 transition active:scale-95">
+                            <span>📤 Compartir QR y Reporte</span>
+                        </button>
+
+                        <button id="btn-download-qr" class="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95">
+                            <span>⬇️ Descargar Imagen QR</span>
+                        </button>
+                    </div>
+
+                    <button id="btn-copy-report-link" class="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition">
+                        <span>🔗 Copiar enlace directo con todo el historial (para WhatsApp)</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Listado Cronológico Inmutable de Carreras Realizadas -->
+        <div class="space-y-2.5">
+            <div class="flex items-center justify-between px-1">
+                <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                    📜 Historial Cronológico Sellado (Sin Borrado)
+                </h3>
+                <span id="ledger-last-sync-label" class="text-[10px] text-slate-400">Sincronizado</span>
+            </div>
+
+            <div id="ledger-entries-list" class="space-y-2.5"></div>
+        </div>
+    </section>
+
+    <!-- Modal de Configuración de Tarifas en Bolivianos (Bs) -->
+    <div id="settings-modal" class="hidden fixed inset-0 z-[5000] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-slate-900 border-t sm:border border-slate-700 w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
+
+            <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+                <h2 class="text-base font-extrabold text-white">⚙️ Configuración de Tarifas (Bs)</h2>
+                <button id="btn-close-settings" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-xs transition">
+                    ✕ Cerrar
+                </button>
+            </div>
+
+            <div class="p-5 overflow-y-auto space-y-4 text-sm">
+                <p class="text-xs text-slate-400">Ajusta tus tarifas y parámetros de combustible. Se guardan automáticamente en este dispositivo.</p>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-300 mb-1">Tarifa Base / Arranque (Bs)</label>
+                        <input type="number" step="0.5" id="cfg-base-fare" class="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-300 mb-1">Precio por Km (Bs/km)</label>
+                        <input type="number" step="0.1" id="cfg-per-km" class="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-300 mb-1">Precio Min. Conducción (Bs)</label>
+                        <input type="number" step="0.1" id="cfg-per-min" class="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-300 mb-1">Tarifa Mínima Cobrable (Bs)</label>
+                        <input type="number" step="1" id="cfg-min-fare" class="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-amber-300 mb-1">Parada Adicional A/B (Bs)</label>
+                        <input type="number" step="1" id="cfg-extra-stop-fee" class="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-300 mb-1">Extra Ayudante / Carga (Bs)</label>
+                        <input type="number" step="1" id="cfg-helper-fee" class="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                    </div>
+
+                    <div class="col-span-2">
+                        <label class="block text-xs font-semibold text-slate-300 mb-1">Multiplicador Hora Pico / Lluvia</label>
+                        <input type="number" step="0.05" id="cfg-surge-mult" class="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                    </div>
+                </div>
+
+                <div class="border-t border-slate-800 pt-3">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-cyan-400 mb-2.5">Reglas de Espera al Llegar</h4>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1">Minutos Gratis Cortesía</label>
+                            <input type="number" step="1" min="0" id="cfg-free-wait-mins" class="w-full bg-slate-950 border border-slate-700 focus:border-cyan-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1">Tarifa Espera Extra (Bs/min)</label>
+                            <input type="number" step="0.1" min="0" id="cfg-wait-per-min" class="w-full bg-slate-950 border border-slate-700 focus:border-cyan-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="border-t border-slate-800 pt-3">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2.5">Parámetros de Combustible (Cálculo Interno)</h4>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1">Rendimiento (km / Litro)</label>
+                            <input type="number" step="0.5" id="cfg-fuel-efficiency" class="w-full bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1">Precio Combustible (Bs/L)</label>
+                            <input type="number" step="0.01" id="cfg-fuel-price" class="w-full bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-white font-semibold focus:outline-none select-text">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-5 py-4 border-t border-slate-800 bg-slate-950/60 flex items-center justify-between gap-3">
+                <button id="btn-restore-defaults" class="px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800 transition">
+                    Restaurar Fábrica
+                </button>
+                <button id="btn-save-settings" class="flex-1 sm:flex-initial px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow-lg shadow-amber-500/20 transition active:scale-95">
+                    Guardar Cambios
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * =========================================================================
+         * GENERADOR DE CÓDIGO QR INTEGRADO (100% AUTÓNOMO EN JAVASCRIPT PURO)
+         * Genera matrices QR estándar (ISO/IEC 18004, Byte mode, ECC-L/M) en Canvas
+         * sin depender de ningún CDN externo.
+         * =========================================================================
+         */
+        const NativeQR = (function () {
+            // Tablas Galois GF(256) con polinomio 0x11d
+            const EXP = new Uint8Array(512);
+            const LOG = new Uint8Array(256);
+            let x = 1;
+            for (let i = 0; i < 255; i++) {
+                EXP[i] = x;
+                LOG[x] = i;
+                x <<= 1;
+                if (x & 0x100) x ^= 0x11d;
+            }
+            for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+
+            function gfMul(a, b) {
+                return (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+            }
+
+            function rsGeneratorPoly(ecCount) {
+                let poly = [1];
+                for (let i = 0; i < ecCount; i++) {
+                    const next = new Array(poly.length + 1).fill(0);
+                    const factor = EXP[i];
+                    for (let j = 0; j < poly.length; j++) {
+                        next[j] ^= poly[j];
+                        next[j + 1] ^= gfMul(poly[j], factor);
+                    }
+                    poly = next;
+                }
+                return poly;
+            }
+
+            function rsEncode(dataBytes, ecCount) {
+                const gen = rsGeneratorPoly(ecCount);
+                const res = new Array(dataBytes.length + ecCount).fill(0);
+                for (let i = 0; i < dataBytes.length; i++) res[i] = dataBytes[i];
+                for (let i = 0; i < dataBytes.length; i++) {
+                    const coef = res[i];
+                    if (coef !== 0) {
+                        for (let j = 0; j < gen.length; j++) {
+                            res[i + j] ^= gfMul(gen[j], coef);
+                        }
+                    }
+                }
+                return res.slice(dataBytes.length);
+            }
+
+            // Especificaciones de versiones QR (ECC-L: [version, totalCodewords, ecPerBlock, numBlocksGroup1, dataPerBlock1, numBlocksGroup2, dataPerBlock2, alignments])
+            const VERSIONS = [
+                null,
+                [1, 26, 7, 1, 19, 0, 0, []],
+                [2, 44, 10, 1, 34, 0, 0, [6, 18]],
+                [3, 70, 15, 1, 55, 0, 0, [6, 22]],
+                [4, 100, 20, 1, 80, 0, 0, [6, 26]],
+                [5, 134, 26, 1, 108, 0, 0, [6, 30]],
+                [6, 172, 18, 2, 68, 0, 0, [6, 34]],
+                [7, 196, 20, 2, 78, 0, 0, [6, 22, 38]],
+                [8, 242, 24, 2, 97, 0, 0, [6, 24, 42]],
+                [9, 292, 30, 2, 116, 0, 0, [6, 26, 46]],
+                [10, 346, 18, 2, 68, 2, 69, [6, 28, 50]],
+                [11, 404, 20, 4, 81, 0, 0, [6, 30, 54]],
+                [12, 466, 24, 2, 92, 2, 93, [6, 32, 58]],
+                [13, 532, 26, 4, 107, 0, 0, [6, 34, 62]],
+                [14, 581, 30, 3, 115, 1, 116, [6, 26, 46, 66]],
+                [15, 655, 22, 5, 87, 1, 88, [6, 26, 48, 70]],
+                [16, 733, 24, 5, 98, 1, 99, [6, 26, 50, 74]],
+                [17, 815, 28, 1, 107, 5, 108, [6, 30, 54, 78]],
+                [18, 901, 30, 5, 120, 1, 121, [6, 30, 56, 82]],
+                [19, 991, 28, 3, 113, 4, 114, [6, 30, 58, 86]],
+                [20, 1085, 28, 3, 107, 5, 108, [6, 34, 62, 90]]
+            ];
+
+            // Información de formato para ECC-L y máscaras 0..7 (15 bits precalculados con BCH)
+            const FORMAT_BITS_L = [
+                0x77c4, 0x72f3, 0x7daa, 0x789d, 0x662f, 0x6318, 0x6c41, 0x6976
+            ];
+
+            // Información de versión para versiones >= 7 (18 bits BCH)
+            const VERSION_BITS = {
+                7: 0x07c94, 8: 0x085bc, 9: 0x09a99, 10: 0x0a4d3,
+                11: 0x0bbf6, 12: 0x0c762, 13: 0x0d847, 14: 0x0e60d,
+                15: 0x0f928, 16: 0x10b78, 17: 0x1145d, 18: 0x12a17,
+                19: 0x13532, 20: 0x149a6
+            };
+
+            function encodeBytes(text) {
+                const encoder = new TextEncoder();
+                const utf8 = encoder.encode(text);
+                let chosenVer = null;
+
+                for (let v = 1; v < VERSIONS.length; v++) {
+                    const spec = VERSIONS[v];
+                    const totalDataCap = spec[3] * spec[4] + spec[5] * spec[6];
+                    const headerBytes = v <= 9 ? 2 : 3;
+                    if (utf8.length + headerBytes <= totalDataCap) {
+                        chosenVer = spec;
+                        break;
+                    }
+                }
+                if (!chosenVer) {
+                    // Recortar si excede v20 (~2300 bytes)
+                    const maxCap = VERSIONS[20][3] * VERSIONS[20][4] + VERSIONS[20][5] * VERSIONS[20][6] - 4;
+                    return encodeBytes(text.slice(0, maxCap));
+                }
+
+                const [ver, , ecPerBlock, b1, d1, b2, d2, alignments] = chosenVer;
+                const totalDataCap = b1 * d1 + b2 * d2;
+
+                // Construir bitstream (Modo Byte: 0100)
+                const bits = [];
+                const pushBits = (val, len) => {
+                    for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
+                };
+
+                pushBits(0b0100, 4);
+                pushBits(utf8.length, ver <= 9 ? 8 : 16);
+                for (let b of utf8) pushBits(b, 8);
+                pushBits(0, Math.min(4, totalDataCap * 8 - bits.length));
+                while (bits.length % 8 !== 0) bits.push(0);
+
+                const dataBytes = [];
+                for (let i = 0; i < bits.length; i += 8) {
+                    let byte = 0;
+                    for (let j = 0; j < 8; j++) byte = (byte << 1) | bits[i + j];
+                    dataBytes.push(byte);
+                }
+
+                const pads = [0xec, 0x11];
+                let pIdx = 0;
+                while (dataBytes.length < totalDataCap) {
+                    dataBytes.push(pads[pIdx % 2]);
+                    pIdx++;
+                }
+
+                // Dividir en bloques y calcular Reed-Solomon
+                const dataBlocks = [];
+                const ecBlocks = [];
+                let offset = 0;
+                for (let i = 0; i < b1; i++) {
+                    const slice = dataBytes.slice(offset, offset + d1);
+                    dataBlocks.push(slice);
+                    ecBlocks.push(rsEncode(slice, ecPerBlock));
+                    offset += d1;
+                }
+                for (let i = 0; i < b2; i++) {
+                    const slice = dataBytes.slice(offset, offset + d2);
+                    dataBlocks.push(slice);
+                    ecBlocks.push(rsEncode(slice, ecPerBlock));
+                    offset += d2;
+                }
+
+                // Intercalar codewords de datos y corrección de errores
+                const interleaved = [];
+                const maxDataLen = Math.max(d1, d2);
+                for (let i = 0; i < maxDataLen; i++) {
+                    for (let b = 0; b < dataBlocks.length; b++) {
+                        if (i < dataBlocks[b].length) interleaved.push(dataBlocks[b][i]);
+                    }
+                }
+                for (let i = 0; i < ecPerBlock; i++) {
+                    for (let b = 0; b < ecBlocks.length; b++) {
+                        interleaved.push(ecBlocks[b][i]);
+                    }
+                }
+
+                const size = ver * 4 + 17;
+                const grid = Array.from({ length: size }, () => new Int8Array(size).fill(-1));
+                const isFunction = Array.from({ length: size }, () => new Uint8Array(size));
+
+                const setFunc = (r, c, val) => {
+                    if (r >= 0 && r < size && c >= 0 && c < size) {
+                        grid[r][c] = val ? 1 : 0;
+                        isFunction[r][c] = 1;
+                    }
+                };
+
+                // Patrones de búsqueda (Finder patterns + separadores)
+                const drawFinder = (r0, c0) => {
+                    for (let dr = -1; dr <= 7; dr++) {
+                        for (let dc = -1; dc <= 7; dc++) {
+                            const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+                            const inBorder = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+                            const inCore = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+                            setFunc(r0 + dr, c0 + dc, inOuter && (inBorder || inCore));
+                        }
+                    }
+                };
+                drawFinder(0, 0);
+                drawFinder(0, size - 7);
+                drawFinder(size - 7, 0);
+
+                // Patrones de alineamiento
+                for (let r of alignments) {
+                    for (let c of alignments) {
+                        if ((r === 6 && c === 6) || (r === 6 && c === size - 7) || (r === size - 7 && c === 6)) continue;
+                        for (let dr = -2; dr <= 2; dr++) {
+                            for (let dc = -2; dc <= 2; dc++) {
+                                const dark = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
+                                setFunc(r + dr, c + dc, dark);
+                            }
+                        }
+                    }
+                }
+
+                // Patrones de temporización (Timing patterns)
+                for (let i = 8; i < size - 8; i++) {
+                    setFunc(6, i, i % 2 === 0);
+                    setFunc(i, 6, i % 2 === 0);
+                }
+
+                // Módulo oscuro fijo
+                setFunc(size - 8, 8, 1);
+
+                // Reservar áreas de formato y versión
+                for (let i = 0; i < 9; i++) {
+                    if (i !== 6) {
+                        isFunction[8][i] = 1;
+                        isFunction[i][8] = 1;
+                    }
+                }
+                for (let i = 0; i < 8; i++) {
+                    isFunction[8][size - 1 - i] = 1;
+                    isFunction[size - 1 - i][8] = 1;
+                }
+                if (ver >= 7) {
+                    const vBits = VERSION_BITS[ver];
+                    for (let i = 0; i < 18; i++) {
+                        const bit = (vBits >> i) & 1;
+                        const a = Math.floor(i / 3);
+                        const b = size - 11 + (i % 3);
+                        setFunc(a, b, bit);
+                        setFunc(b, a, bit);
+                    }
+                }
+
+                // Colocar bits en zigzag (máscara 0: (r + c) % 2 === 0)
+                const allBits = [];
+                for (let byte of interleaved) {
+                    for (let i = 7; i >= 0; i--) allBits.push((byte >> i) & 1);
+                }
+
+                let bitIdx = 0;
+                let upward = true;
+                for (let col = size - 1; col >= 1; col -= 2) {
+                    if (col === 6) col--;
+                    for (let step = 0; step < size; step++) {
+                        const r = upward ? (size - 1 - step) : step;
+                        for (let dc = 0; dc < 2; dc++) {
+                            const c = col - dc;
+                            if (!isFunction[r][c]) {
+                                const rawBit = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
+                                const mask = ((r + c) % 2 === 0) ? 1 : 0;
+                                grid[r][c] = rawBit ^ mask;
+                            }
+                        }
+                    }
+                    upward = !upward;
+                }
+
+                // Escribir bits de formato (ECC-L, máscara 0)
+                const fmt = FORMAT_BITS_L[0];
+                for (let i = 0; i <= 5; i++) grid[8][i] = (fmt >> i) & 1;
+                grid[8][7] = (fmt >> 6) & 1;
+                grid[8][8] = (fmt >> 7) & 1;
+                grid[7][8] = (fmt >> 8) & 1;
+                for (let i = 9; i < 15; i++) grid[14 - i][8] = (fmt >> i) & 1;
+
+                for (let i = 0; i < 8; i++) grid[size - 1 - i][8] = (fmt >> i) & 1;
+                for (let i = 8; i < 15; i++) grid[8][size - 15 + i] = (fmt >> i) & 1;
+
+                return { size, grid };
+            }
+
+            function drawToCanvas(canvas, text, pixelSize = 220) {
+                if (!canvas) return;
+                const { size, grid } = encodeBytes(text);
+                const quietZone = 3;
+                const totalModules = size + quietZone * 2;
+                const scale = Math.max(2, Math.floor(pixelSize / totalModules));
+                const finalDim = totalModules * scale;
+
+                canvas.width = finalDim;
+                canvas.height = finalDim;
+                const ctx = canvas.getContext('2d');
+
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, finalDim, finalDim);
+
+                ctx.fillStyle = '#090d16';
+                for (let r = 0; r < size; r++) {
+                    for (let c = 0; c < size; c++) {
+                        if (grid[r][c] === 1) {
+                            ctx.fillRect((c + quietZone) * scale, (r + quietZone) * scale, scale, scale);
+                        }
+                    }
+                }
+            }
+
+            return { drawToCanvas };
+        })();
+
+        /**
+         * =========================================================================
+         * APLICACIÓN PRINCIPAL FLETEPRO SCZ
+         * =========================================================================
+         */
+        const SCZ_CENTER = [-17.7833, -63.1821];
+        const STORAGE_CONFIG_KEY = 'fletepro_scz_config_v4';
+        const STORAGE_TRIPS_KEY = 'fletepro_scz_trips_v4';
+        const STORAGE_LEDGER_KEY = 'fletepro_scz_immutable_ledger_v4';
+
+        const DEFAULT_CONFIG = {
+            baseFare: 25.00,       // Arranque base en Bs
+            perKm: 4.50,           // Bs por km recorrido
+            perMin: 0.50,          // Bs por minuto de conducción
+            minFare: 30.00,        // Tarifa mínima cobrable
+            extraStopFee: 10.00,   // Cargo por cada parada adicional más allá de las 2 iniciales
+            helperFee: 20.00,      // Cargo adicional por ayudante
+            surgeMult: 1.25,       // Multiplicador hora pico o lluvia
+            freeWaitMins: 12,      // 12 minutos gratis de cortesía al llegar
+            waitPerMin: 1.00,      // Bs por minuto de espera excedente
+            fuelEfficiency: 10.0,  // km/L
+            fuelPrice: 3.74        // Bs/L
+        };
+
+        const uid = () => 'wp_' + Math.random().toString(36).substring(2, 9);
+
+        function createDefaultTripState() {
+            return {
+                waypoints: [
+                    { id: uid(), type: 'pickup', lat: null, lng: null, name: '' },
+                    { id: uid(), type: 'dropoff', lat: null, lng: null, name: '' }
+                ],
+                activeMapTargetIndex: 0,
+                routeDistanceKm: 0,
+                routeDurationMin: 0,
+                routeGeometry: null,
+                routeSteps: [],
+                approachGeometry: null,
+                approachInfo: null,
+                hasHelper: false,
+                isSurge: false,
+                isRoundTrip: false,
+                totalPrice: 0,
+
+                // Espera con 12 minutos gratis
+                waitPolicy: 'per_stop',
+                waitRunning: false,
+                waitBaseSeconds: 0,
+                waitStartedAt: null,
+                waitManualMinutes: 0,
+                waitSelectedStopLabel: 'A1',
+                waitSavedRecords: []
+            };
+        }
+
+        let appState = {
+            config: { ...DEFAULT_CONFIG },
+            activeTripId: 'trip1',
+            trips: {
+                trip1: createDefaultTripState(),
+                trip2: createDefaultTripState()
+            },
+            ledger: [],
+            auditReportData: null
+        };
+
+        const getActiveTrip = () => appState.trips[appState.activeTripId] || appState.trips.trip1;
+
+        let map = null;
+        let stopMarkers = {};
+        let routePolyline = null;
+        let approachPolyline = null;
+        let userGpsMarker = null;
+        let userGpsAccuracyCircle = null;
+        let userLiveCoords = null;
+        let gpsWatchId = null;
+        let autoFollowGps = false;
+        let searchTimers = {};
+        let globalTickInterval = null;
+
+        document.addEventListener('DOMContentLoaded', () => {
+            try {
+                loadStateFromStorage();
+                initMap();
+                bindGlobalEvents();
+                startLiveGpsTracking(false);
+
+                if (!checkIncomingQRReportFromHash()) {
+                    switchTripTab(appState.activeTripId, true);
+                }
+                startGlobalBackgroundTicker();
+            } catch (err) {
+                console.error('Error iniciando FletePro SCZ:', err);
+                showToast('Error al iniciar: ' + err.message, 'error');
+            }
+        });
+
+        /* =========================================================================
+         * PERSISTENCIA EN LOCALSTORAGE
+         * ========================================================================= */
+
+        function loadStateFromStorage() {
+            try {
+                const savedCfg = localStorage.getItem(STORAGE_CONFIG_KEY);
+                if (savedCfg) appState.config = { ...DEFAULT_CONFIG, ...JSON.parse(savedCfg) };
+
+                const savedTrips = localStorage.getItem(STORAGE_TRIPS_KEY);
+                if (savedTrips) {
+                    const parsed = JSON.parse(savedTrips);
+                    if (parsed.trip1) appState.trips.trip1 = { ...createDefaultTripState(), ...parsed.trip1 };
+                    if (parsed.trip2) appState.trips.trip2 = { ...createDefaultTripState(), ...parsed.trip2 };
+                    if (parsed.activeTripId === 'trip1' || parsed.activeTripId === 'trip2') {
+                        appState.activeTripId = parsed.activeTripId;
+                    }
+                }
+
+                const savedLedger = localStorage.getItem(STORAGE_LEDGER_KEY);
+                if (savedLedger) {
+                    const parsedLedger = JSON.parse(savedLedger);
+                    if (Array.isArray(parsedLedger)) appState.ledger = parsedLedger;
+                }
+            } catch (e) {
+                console.warn('Error cargando almacenamiento:', e);
+            }
+        }
+
+        function saveAllToStorage() {
+            try {
+                localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(appState.config));
+                localStorage.setItem(STORAGE_TRIPS_KEY, JSON.stringify({
+                    activeTripId: appState.activeTripId === 'ledger' ? 'trip1' : appState.activeTripId,
+                    trips: appState.trips
+                }));
+                localStorage.setItem(STORAGE_LEDGER_KEY, JSON.stringify(appState.ledger));
+            } catch (e) {
+                console.warn('Error guardando almacenamiento:', e);
+            }
+        }
+
+        /* =========================================================================
+         * CAMBIO DE PESTAÑAS (CARRERA 1, CARRERA 2 Y REGISTRO & QR)
+         * ========================================================================= */
+
+        function switchTripTab(tabId, isInitial = false) {
+            appState.activeTripId = tabId;
+
+            document.querySelectorAll('.trip-tab-btn').forEach(btn => {
+                const isSelected = btn.dataset.trip === tabId;
+                const badge = btn.querySelector('span:last-child');
+                if (isSelected) {
+                    btn.className = 'trip-tab-btn flex items-center justify-between px-2.5 py-2.5 rounded-xl text-xs font-extrabold transition bg-amber-500 text-slate-950 shadow-md';
+                    if (badge) badge.className = 'text-[10px] font-black px-1.5 py-0.5 rounded-md bg-slate-950/20 text-slate-950 shrink-0';
+                } else {
+                    btn.className = 'trip-tab-btn flex items-center justify-between px-2.5 py-2.5 rounded-xl text-xs font-bold transition text-slate-400 hover:text-white';
+                    if (badge) {
+                        badge.className = btn.dataset.trip === 'ledger'
+                            ? 'text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 shrink-0'
+                            : 'text-[10px] font-black px-1.5 py-0.5 rounded-md bg-slate-800 text-slate-300 shrink-0';
+                    }
+                }
+            });
+
+            const tripsWorkspace = document.getElementById('view-trips-workspace');
+            const ledgerView = document.getElementById('view-ledger-qr');
+            const btnReset = document.getElementById('btn-reset-route');
+
+            if (tabId === 'ledger') {
+                tripsWorkspace.classList.add('hidden');
+                ledgerView.classList.remove('hidden');
+                btnReset.classList.add('hidden');
+                renderLedgerAndQRView(appState.ledger, false);
+                updateBothTabsBadges();
+                return;
+            }
+
+            ledgerView.classList.add('hidden');
+            tripsWorkspace.classList.remove('hidden');
+            btnReset.classList.remove('hidden');
+
+            const trip = getActiveTrip();
+            const tripNum = tabId === 'trip1' ? '1' : '2';
+            document.getElementById('current-trip-title').innerHTML = `
+                <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                Itinerario Carrera ${tripNum} (Orden exacto: A1 → B1 → A2 → B2)
+            `;
+            document.getElementById('btn-whatsapp-label').textContent = `Copiar Carrera ${tripNum} p/ WhatsApp`;
+
+            document.getElementById('toggle-helper').checked = !!trip.hasHelper;
+            document.getElementById('toggle-surge').checked = !!trip.isSurge;
+            document.getElementById('toggle-roundtrip').checked = !!trip.isRoundTrip;
+            document.getElementById('wait-policy-select').value = trip.waitPolicy || 'per_stop';
+            document.getElementById('input-manual-wait-mins').value = trip.waitManualMinutes || 0;
+
+            setTimeout(() => { if (map) map.invalidateSize(); }, 60);
+
+            clearMapLayers();
+            renderWaypointsUI();
+            restoreTripRouteOnMap();
+            renderNavigationStepsUI();
+            updateUILabels();
+            updateWaitButtonVisuals();
+            updateWaitUI();
+            recalculateAll();
+
+            if (!isInitial) saveAllToStorage();
+        }
+
+        function clearMapLayers() {
+            if (!map) return;
+            Object.values(stopMarkers).forEach(m => map.removeLayer(m));
+            stopMarkers = {};
+            if (routePolyline) {
+                map.removeLayer(routePolyline);
+                routePolyline = null;
+            }
+            if (approachPolyline) {
+                map.removeLayer(approachPolyline);
+                approachPolyline = null;
+            }
+        }
+
+        function restoreTripRouteOnMap() {
+            if (!map) return;
+            const trip = getActiveTrip();
+            syncMapMarkers();
+
+            if (trip.approachGeometry && trip.approachGeometry.length > 1) {
+                approachPolyline = L.polyline(trip.approachGeometry, {
+                    color: '#38bdf8',
+                    weight: 4,
+                    opacity: 0.85,
+                    dashArray: '8, 8'
+                }).addTo(map);
+            }
+
+            if (trip.routeGeometry && trip.routeGeometry.length > 1) {
+                routePolyline = L.polyline(trip.routeGeometry, {
+                    color: '#f59e0b',
+                    weight: 5,
+                    opacity: 0.92,
+                    lineJoin: 'round'
+                }).addTo(map);
+                document.getElementById('btn-fit-bounds').classList.remove('hidden');
+                fitRouteBounds();
+            } else {
+                document.getElementById('btn-fit-bounds').classList.add('hidden');
+                const validPts = trip.waypoints.filter(w => w.lat !== null && w.lng !== null);
+                if (validPts.length === 1) {
+                    map.setView([validPts[0].lat, validPts[0].lng], 15);
+                } else if (validPts.length === 0 && userLiveCoords) {
+                    map.setView([userLiveCoords.lat, userLiveCoords.lng], 15);
+                } else if (validPts.length === 0) {
+                    map.setView(SCZ_CENTER, 13);
+                }
+            }
+        }
+
+        /* =========================================================================
+         * GPS EN TIEMPO REAL EN EL MAPA
+         * ========================================================================= */
+
+        function startLiveGpsTracking(centerOnFirstFix = false) {
+            if (!('geolocation' in navigator)) {
+                if (centerOnFirstFix) showToast('Tu dispositivo no soporta GPS en vivo.', 'error');
+                return;
+            }
+
+            if (centerOnFirstFix) {
+                autoFollowGps = true;
+                updateLiveGpsButtonUI();
+                showToast('Centrando tu ubicación GPS en tiempo real...', 'info');
+            }
+
+            if (gpsWatchId !== null) {
+                if (centerOnFirstFix && userLiveCoords && map) {
+                    map.setView([userLiveCoords.lat, userLiveCoords.lng], 16);
+                }
+                return;
+            }
+
+            gpsWatchId = navigator.geolocation.watchPosition(
+                (pos) => {
+                    const { latitude, longitude, accuracy } = pos.coords;
+                    const isFirstFix = !userLiveCoords;
+                    userLiveCoords = { lat: latitude, lng: longitude, accuracy: accuracy || 25 };
+
+                    updateUserGpsMarkerOnMap();
+
+                    if (autoFollowGps || (centerOnFirstFix && isFirstFix)) {
+                        map.setView([latitude, longitude], Math.max(map.getZoom(), 15));
+                    }
+
+                    const trip = getActiveTrip();
+                    if (isFirstFix && trip && trip.waypoints[0] && trip.waypoints[0].lat !== null) {
+                        fetchApproachFromCurrentLocation();
+                    }
+                },
+                (err) => {
+                    console.warn('GPS watch error:', err);
+                    if (centerOnFirstFix) {
+                        showToast('Activa los permisos de ubicación en tu navegador para verte en el mapa.', 'warning');
+                    }
+                },
+                { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+            );
+        }
+
+        function updateUserGpsMarkerOnMap() {
+            if (!map || !userLiveCoords) return;
+            const { lat, lng, accuracy } = userLiveCoords;
+
+            if (!userGpsMarker) {
+                const gpsIcon = L.divIcon({
+                    className: '',
+                    html: `<div class="gps-user-dot" title="Tu ubicación actual"></div>`,
+                    iconSize: [18, 18],
+                    iconAnchor: [9, 9]
+                });
+                userGpsMarker = L.marker([lat, lng], { icon: gpsIcon, zIndexOffset: 1000 }).addTo(map);
+                userGpsMarker.bindTooltip('Tú (GPS Actual)', { direction: 'top', offset: [0, -10] });
+
+                userGpsAccuracyCircle = L.circle([lat, lng], {
+                    radius: Math.min(accuracy, 150),
+                    color: '#38bdf8',
+                    fillColor: '#38bdf8',
+                    fillOpacity: 0.12,
+                    weight: 1
+                }).addTo(map);
+            } else {
+                userGpsMarker.setLatLng([lat, lng]);
+                if (userGpsAccuracyCircle) {
+                    userGpsAccuracyCircle.setLatLng([lat, lng]);
+                    userGpsAccuracyCircle.setRadius(Math.min(accuracy, 150));
+                }
+            }
+        }
+
+        function updateLiveGpsButtonUI() {
+            const btn = document.getElementById('btn-live-gps');
+            const label = document.getElementById('btn-live-gps-label');
+            if (autoFollowGps) {
+                btn.className = 'bg-sky-500 text-slate-950 border border-sky-300 px-3 py-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-xs font-black transition active:scale-95';
+                label.textContent = 'Siguiendo GPS';
+            } else {
+                btn.className = 'bg-slate-900/95 hover:bg-slate-800 text-sky-400 border border-slate-700 px-3 py-2.5 rounded-xl shadow-lg flex items-center gap-1.5 text-xs font-extrabold transition active:scale-95';
+                label.textContent = 'Mi GPS';
+            }
+        }
+
+        /* =========================================================================
+         * MAPA LEAFLET E ITINERARIO INTERCALADO (A1 -> B1 -> A2 -> B2...)
+         * ========================================================================= */
+
+        function initMap() {
+            if (typeof L === 'undefined') {
+                document.getElementById('map').innerHTML = '<div class="p-6 text-center text-xs text-rose-400">No se pudo cargar el mapa. Verifica tu conexión a internet.</div>';
+                return;
+            }
+
+            map = L.map('map', {
+                center: SCZ_CENTER,
+                zoom: 13,
+                zoomControl: true
+            });
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '&copy; OpenStreetMap | OSRM',
+                className: 'dark-map-tiles'
+            }).addTo(map);
+
+            map.on('dragstart', () => {
+                if (autoFollowGps) {
+                    autoFollowGps = false;
+                    updateLiveGpsButtonUI();
+                }
+            });
+
+            map.on('click', async (e) => {
+                if (appState.activeTripId === 'ledger') return;
+                const trip = getActiveTrip();
+                const { lat, lng } = e.latlng;
+                const idx = Math.min(trip.activeMapTargetIndex, trip.waypoints.length - 1);
+                const targetStop = trip.waypoints[idx];
+
+                if (targetStop) {
+                    await setStopCoordinates(targetStop.id, lat, lng, null, true);
+                    advanceActiveMapTarget();
+                }
+            });
+        }
+
+        function getLabeledWaypoints(trip = getActiveTrip()) {
+            let pCount = 0;
+            let dCount = 0;
+            return trip.waypoints.map((wp, idx) => {
+                if (wp.type === 'pickup') {
+                    pCount++;
+                    return { ...wp, label: `A${pCount}`, roleName: `Recogida ${pCount}`, seqIndex: idx };
+                } else {
+                    dCount++;
+                    return { ...wp, label: `B${dCount}`, roleName: `Entrega ${dCount}`, seqIndex: idx };
+                }
+            });
+        }
+
+        function advanceActiveMapTarget() {
+            const trip = getActiveTrip();
+            const nextEmptyIdx = trip.waypoints.findIndex((w, i) => i > trip.activeMapTargetIndex && w.lat === null);
+            if (nextEmptyIdx !== -1) {
+                trip.activeMapTargetIndex = nextEmptyIdx;
+            } else {
+                const anyEmpty = trip.waypoints.findIndex(w => w.lat === null);
+                if (anyEmpty !== -1) {
+                    trip.activeMapTargetIndex = anyEmpty;
+                } else {
+                    trip.activeMapTargetIndex = (trip.activeMapTargetIndex + 1) % trip.waypoints.length;
+                }
+            }
+            renderWaypointsUI();
+        }
+
+        function setActiveMapTarget(index) {
+            const trip = getActiveTrip();
+            if (index >= 0 && index < trip.waypoints.length) {
+                trip.activeMapTargetIndex = index;
+                renderWaypointsUI();
+            }
+        }
+
+        function addInterleavedPair() {
+            const trip = getActiveTrip();
+            const newPickup = { id: uid(), type: 'pickup', lat: null, lng: null, name: '' };
+            const newDropoff = { id: uid(), type: 'dropoff', lat: null, lng: null, name: '' };
+            trip.waypoints.push(newPickup, newDropoff);
+            trip.activeMapTargetIndex = trip.waypoints.length - 2;
+            renderWaypointsUI();
+            syncMapMarkers();
+            recalculateAll();
+            saveAllToStorage();
+            showToast('Nuevo tramo añadido (Recogida A + Entrega B).', 'info');
+        }
+
+        function addSingleStop(type) {
+            const trip = getActiveTrip();
+            const newStop = { id: uid(), type, lat: null, lng: null, name: '' };
+            trip.waypoints.push(newStop);
+            trip.activeMapTargetIndex = trip.waypoints.length - 1;
+            renderWaypointsUI();
+            syncMapMarkers();
+            recalculateAll();
+            saveAllToStorage();
+            showToast(type === 'pickup' ? 'Punto de Recogida (A) añadido.' : 'Punto de Entrega (B) añadido.', 'info');
+        }
+
+        function removeStop(stopId) {
+            const trip = getActiveTrip();
+            const target = trip.waypoints.find(w => w.id === stopId);
+            if (!target) return;
+
+            const sameTypeCount = trip.waypoints.filter(w => w.type === target.type).length;
+            if (sameTypeCount <= 1) {
+                showToast(`Debe existir al menos un punto de ${target.type === 'pickup' ? 'Recogida (A)' : 'Entrega (B)'}.`, 'warning');
+                return;
+            }
+
+            trip.waypoints = trip.waypoints.filter(w => w.id !== stopId);
+            if (trip.activeMapTargetIndex >= trip.waypoints.length) {
+                trip.activeMapTargetIndex = trip.waypoints.length - 1;
+            }
+
+            renderWaypointsUI();
+            syncMapMarkers();
+            fetchOSRMMultiStopRoute();
+            saveAllToStorage();
+        }
+
+        function moveStop(index, direction) {
+            const trip = getActiveTrip();
+            const targetIdx = index + direction;
+            if (targetIdx < 0 || targetIdx >= trip.waypoints.length) return;
+
+            const temp = trip.waypoints[index];
+            trip.waypoints[index] = trip.waypoints[targetIdx];
+            trip.waypoints[targetIdx] = temp;
+
+            if (trip.activeMapTargetIndex === index) trip.activeMapTargetIndex = targetIdx;
+            else if (trip.activeMapTargetIndex === targetIdx) trip.activeMapTargetIndex = index;
+
+            renderWaypointsUI();
+            syncMapMarkers();
+            fetchOSRMMultiStopRoute();
+            saveAllToStorage();
+        }
+
+        function renderWaypointsUI() {
+            const trip = getActiveTrip();
+            const container = document.getElementById('waypoints-list');
+            const labeledList = getLabeledWaypoints(trip);
+            container.innerHTML = '';
+
+            labeledList.forEach((wp, idx) => {
+                const isPickup = wp.type === 'pickup';
+                const isSelectedTarget = trip.activeMapTargetIndex === idx;
+                const badgeBg = isPickup ? 'bg-emerald-500 text-slate-950' : 'bg-rose-500 text-white';
+                const ringClass = isSelectedTarget
+                    ? 'border-amber-400 ring-1 ring-amber-400/50 bg-slate-950'
+                    : 'border-slate-800 bg-slate-950/80';
+                const placeholderText = isPickup
+                    ? `Recogida ${wp.label}: Ej. Parque Industrial, Av. Banzer...`
+                    : `Entrega ${wp.label}: Ej. Equipetrol, Plan 3000...`;
+                const dropdownId = `dropdown_${wp.id}`;
+
+                const row = document.createElement('div');
+                row.className = 'relative';
+                row.innerHTML = `
+                    <div class="flex items-center gap-1.5 rounded-2xl px-2.5 py-2 border transition ${ringClass}">
+                        <button type="button" onclick="setActiveMapTarget(${idx})" title="Tocar para fijar este punto en el mapa"
+                            class="w-8 h-7 rounded-lg ${badgeBg} font-black text-xs flex items-center justify-center shrink-0 shadow">
+                            ${wp.label}
+                        </button>
+
+                        <input type="text"
+                            id="input_${wp.id}"
+                            value="${escapeHtml(wp.name)}"
+                            placeholder="${placeholderText}"
+                            autocomplete="off"
+                            class="bg-transparent text-xs sm:text-sm text-white placeholder-slate-500 w-full focus:outline-none select-text">
+
+                        <div class="flex items-center gap-1 shrink-0">
+                            <button type="button" onclick="useCurrentGPSForStop('${wp.id}')" title="Usar mi GPS aquí"
+                                class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-400 text-xs font-bold transition">
+                                📍
+                            </button>
+
+                            <button type="button" onclick="moveStop(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} title="Subir en el orden"
+                                class="p-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-xs disabled:opacity-25 transition">
+                                ▲
+                            </button>
+
+                            <button type="button" onclick="moveStop(${idx}, 1)" ${idx === labeledList.length - 1 ? 'disabled' : ''} title="Bajar en el orden"
+                                class="p-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-xs disabled:opacity-25 transition">
+                                ▼
+                            </button>
+
+                            <button type="button" onclick="removeStop('${wp.id}')" title="Eliminar parada"
+                                class="p-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-950 text-slate-400 hover:text-rose-400 text-xs font-bold transition">
+                                ✕
+                            </button>
+                        </div>
+                    </div>
+                    <div id="${dropdownId}" class="hidden absolute left-0 right-0 top-full mt-1 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden max-h-52 overflow-y-auto z-50"></div>
+                `;
+                container.appendChild(row);
+
+                const inputEl = row.querySelector(`#input_${wp.id}`);
+                inputEl.addEventListener('focus', () => {
+                    if (trip.activeMapTargetIndex !== idx) {
+                        trip.activeMapTargetIndex = idx;
+                        updateActiveMapBadge();
+                    }
+                });
+                inputEl.addEventListener('input', (e) => {
+                    const q = e.target.value.trim();
+                    wp.name = e.target.value;
+                    clearTimeout(searchTimers[wp.id]);
+                    if (q.length < 3) {
+                        document.getElementById(dropdownId).classList.add('hidden');
+                        return;
+                    }
+                    searchTimers[wp.id] = setTimeout(() => {
+                        searchAddressForStop(q, dropdownId, wp.id);
+                    }, 400);
+                });
+            });
+
+            updateActiveMapBadge();
+            updateWaitStopSelector();
+            document.getElementById('display-stops-count').textContent = labeledList.length;
+        }
+
+        function updateActiveMapBadge() {
+            const trip = getActiveTrip();
+            const labeledList = getLabeledWaypoints(trip);
+            const activeWp = labeledList[Math.min(trip.activeMapTargetIndex, labeledList.length - 1)];
+            const badge = document.getElementById('active-map-target-badge');
+            if (!activeWp || !badge) return;
+
+            badge.textContent = `${activeWp.label} (${activeWp.roleName})`;
+            if (activeWp.type === 'pickup') {
+                badge.className = 'font-extrabold px-2.5 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+            } else {
+                badge.className = 'font-extrabold px-2.5 py-0.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40';
+            }
+        }
+
+        function syncMapMarkers() {
+            if (!map) return;
+            const trip = getActiveTrip();
+            const labeledList = getLabeledWaypoints(trip);
+            const validIds = new Set(labeledList.map(w => w.id));
+
+            Object.keys(stopMarkers).forEach(id => {
+                if (!validIds.has(id)) {
+                    map.removeLayer(stopMarkers[id]);
+                    delete stopMarkers[id];
+                }
+            });
+
+            labeledList.forEach((wp, idx) => {
+                if (wp.lat === null || wp.lng === null) {
+                    if (stopMarkers[wp.id]) {
+                        map.removeLayer(stopMarkers[wp.id]);
+                        delete stopMarkers[wp.id];
+                    }
+                    return;
+                }
+
+                const isPickup = wp.type === 'pickup';
+                const pulseClass = trip.activeMapTargetIndex === idx ? 'pin-active-pulse' : '';
+                const iconHtml = `<div class="custom-pin ${isPickup ? 'pin-pickup' : 'pin-dropoff'} ${pulseClass}">${wp.label}</div>`;
+                const divIcon = L.divIcon({
+                    className: '',
+                    html: iconHtml,
+                    iconSize: [34, 34],
+                    iconAnchor: [17, 17]
+                });
+
+                if (stopMarkers[wp.id]) {
+                    stopMarkers[wp.id].setLatLng([wp.lat, wp.lng]);
+                    stopMarkers[wp.id].setIcon(divIcon);
+                } else {
+                    const marker = L.marker([wp.lat, wp.lng], {
+                        draggable: true,
+                        icon: divIcon
+                    }).addTo(map);
+
+                    marker.on('dragend', async (ev) => {
+                        const pos = ev.target.getLatLng();
+                        await setStopCoordinates(wp.id, pos.lat, pos.lng, null, false);
+                    });
+
+                    stopMarkers[wp.id] = marker;
+                }
+            });
+        }
+
+        async function setStopCoordinates(stopId, lat, lng, customName = null, panMap = true) {
+            const trip = getActiveTrip();
+            const wp = trip.waypoints.find(w => w.id === stopId);
+            if (!wp) return;
+
+            wp.lat = lat;
+            wp.lng = lng;
+            wp.name = customName || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+
+            const inputEl = document.getElementById(`input_${stopId}`);
+            if (inputEl) inputEl.value = wp.name;
+
+            syncMapMarkers();
+            if (panMap && map) map.panTo([lat, lng]);
+
+            if (!customName) {
+                reverseGeocode(lat, lng).then(resolvedName => {
+                    if (resolvedName) {
+                        wp.name = resolvedName;
+                        const inp = document.getElementById(`input_${stopId}`);
+                        if (inp) inp.value = resolvedName;
+                        updateWaitStopSelector();
+                        saveAllToStorage();
+                    }
+                });
+            }
+
+            updateWaitStopSelector();
+            await fetchOSRMMultiStopRoute();
+        }
+
+        function useCurrentGPSForStop(stopId) {
+            if (userLiveCoords) {
+                setStopCoordinates(stopId, userLiveCoords.lat, userLiveCoords.lng, 'Mi Ubicación GPS Actual', true);
+                showToast('Ubicación GPS fijada en esta parada.', 'success');
+                return;
+            }
+            if (!('geolocation' in navigator)) {
+                showToast('Tu navegador no soporta geolocalización GPS.', 'error');
+                return;
+            }
+            showToast('Obteniendo ubicación GPS actual...', 'info');
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    userLiveCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy || 25 };
+                    updateUserGpsMarkerOnMap();
+                    setStopCoordinates(stopId, pos.coords.latitude, pos.coords.longitude, 'Mi Ubicación GPS Actual', true);
+                    showToast('Ubicación GPS fijada.', 'success');
+                },
+                () => {
+                    showToast('No se pudo acceder al GPS. Activa los permisos.', 'error');
+                },
+                { enableHighAccuracy: true, timeout: 10000 }
+            );
+        }
+
+        /* =========================================================================
+         * RUTEO OSRM MULTI-PARADA Y GUÍA PASO A PASO ("POR DÓNDE IR")
+         * ========================================================================= */
+
+        async function fetchOSRMMultiStopRoute() {
+            const trip = getActiveTrip();
+            const orderedValidWaypoints = trip.waypoints.filter(w => w.lat !== null && w.lng !== null);
+
+            if (orderedValidWaypoints.length < 2) {
+                trip.routeDistanceKm = 0;
+                trip.routeDurationMin = 0;
+                trip.routeGeometry = null;
+                trip.routeSteps = [];
+                trip.approachGeometry = null;
+                trip.approachInfo = null;
+                if (routePolyline && map) {
+                    map.removeLayer(routePolyline);
+                    routePolyline = null;
+                }
+                if (approachPolyline && map) {
+                    map.removeLayer(approachPolyline);
+                    approachPolyline = null;
+                }
+                document.getElementById('btn-fit-bounds').classList.add('hidden');
+                renderNavigationStepsUI();
+                recalculateAll();
+                saveAllToStorage();
+                return;
+            }
+
+            const badge = document.getElementById('route-status-badge');
+            const badgeText = document.getElementById('route-status-text');
+            badge.classList.remove('hidden');
+            badgeText.textContent = `Trazando ruta (${orderedValidWaypoints.length} paradas)...`;
+
+            const coordsParam = orderedValidWaypoints.map(wp => `${wp.lng},${wp.lat}`).join(';');
+            const url = `https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson&steps=true`;
+
+            try {
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('Error en servidor OSRM');
+                const data = await response.json();
+
+                if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) {
+                    throw new Error('No se encontró ruta entre los puntos');
+                }
+
+                const route = data.routes[0];
+                trip.routeDistanceKm = route.distance / 1000;
+                trip.routeDurationMin = Math.ceil(route.duration / 60);
+
+                const extractedSteps = [];
+                const labeledValid = getLabeledWaypoints(trip).filter(w => w.lat !== null);
+
+                (route.legs || []).forEach((leg, legIdx) => {
+                    const fromStop = labeledValid[legIdx];
+                    const toStop = labeledValid[legIdx + 1];
+                    if (fromStop && toStop) {
+                        extractedSteps.push({
+                            isLegHeader: true,
+                            title: `Tramo ${fromStop.label} → ${toStop.label}`,
+                            subtitle: `${(leg.distance / 1000).toFixed(1)} km • ~${Math.ceil(leg.duration / 60)} min`
+                        });
+                    }
+
+                    (leg.steps || []).forEach(step => {
+                        if (step.distance < 5 && step.maneuver?.type !== 'arrive') return;
+                        extractedSteps.push({
+                            isLegHeader: false,
+                            instruction: formatOSRMStepSpanish(step, toStop),
+                            street: step.name || 'Calle / Avenida',
+                            distanceMeters: Math.round(step.distance),
+                            maneuverType: step.maneuver?.type || 'continue',
+                            modifier: step.maneuver?.modifier || ''
+                        });
+                    });
+                });
+                trip.routeSteps = extractedSteps;
+
+                const latLngs = route.geometry.coordinates.map(c => [c[1], c[0]]);
+                trip.routeGeometry = latLngs;
+
+                if (routePolyline && map) map.removeLayer(routePolyline);
+
+                if (map) {
+                    routePolyline = L.polyline(latLngs, {
+                        color: '#f59e0b',
+                        weight: 5,
+                        opacity: 0.92,
+                        lineJoin: 'round'
+                    }).addTo(map);
+                }
+
+                await fetchApproachFromCurrentLocation();
+
+                fitRouteBounds();
+                document.getElementById('btn-fit-bounds').classList.remove('hidden');
+                badge.classList.add('hidden');
+                renderNavigationStepsUI();
+                recalculateAll();
+                saveAllToStorage();
+
+            } catch (error) {
+                console.error(error);
+                badge.classList.add('hidden');
+                showToast('No se pudo calcular la ruta entre algunos puntos.', 'error');
+            }
+        }
+
+        async function fetchApproachFromCurrentLocation() {
+            const trip = getActiveTrip();
+            const firstStop = trip.waypoints.find(w => w.lat !== null && w.lng !== null);
+
+            if (!userLiveCoords || !firstStop || !map) {
+                trip.approachGeometry = null;
+                trip.approachInfo = null;
+                if (approachPolyline && map) {
+                    map.removeLayer(approachPolyline);
+                    approachPolyline = null;
+                }
+                return;
+            }
+
+            const directDist = map.distance([userLiveCoords.lat, userLiveCoords.lng], [firstStop.lat, firstStop.lng]);
+            if (directDist < 80) {
+                trip.approachGeometry = null;
+                trip.approachInfo = { distKm: 0, durMin: 0, atStart: true };
+                if (approachPolyline) {
+                    map.removeLayer(approachPolyline);
+                    approachPolyline = null;
+                }
+                return;
+            }
+
+            try {
+                const url = `https://router.project-osrm.org/route/v1/driving/${userLiveCoords.lng},${userLiveCoords.lat};${firstStop.lng},${firstStop.lat}?overview=full&geometries=geojson`;
+                const res = await fetch(url);
+                const data = await res.json();
+                if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+                    const r = data.routes[0];
+                    const coords = r.geometry.coordinates.map(c => [c[1], c[0]]);
+                    trip.approachGeometry = coords;
+                    trip.approachInfo = {
+                        distKm: r.distance / 1000,
+                        durMin: Math.ceil(r.duration / 60),
+                        atStart: false
+                    };
+
+                    if (approachPolyline) map.removeLayer(approachPolyline);
+                    approachPolyline = L.polyline(coords, {
+                        color: '#38bdf8',
+                        weight: 4,
+                        opacity: 0.85,
+                        dashArray: '8, 8'
+                    }).addTo(map);
+                }
+            } catch (e) {
+                console.warn('No se pudo trazar aproximación GPS:', e);
+            }
+        }
+
+        function formatOSRMStepSpanish(step, destinationStop) {
+            const type = step.maneuver?.type || '';
+            const mod = step.maneuver?.modifier || '';
+            const street = step.name ? ` hacia ${step.name}` : '';
+
+            const modMap = {
+                'left': 'a la izquierda',
+                'sharp left': 'cerrado a la izquierda',
+                'slight left': 'levemente a la izquierda',
+                'right': 'a la derecha',
+                'sharp right': 'cerrado a la derecha',
+                'slight right': 'levemente a la derecha',
+                'straight': 'recto',
+                'uturn': 'en U'
+            };
+            const dirText = modMap[mod] || '';
+
+            if (type === 'depart') return `Inicia el recorrido${street}`;
+            if (type === 'arrive') return `Llegaste a ${destinationStop ? destinationStop.label : 'tu destino'}`;
+            if (type === 'roundabout' || type === 'rotary') {
+                const exit = step.maneuver?.exit ? ` toma la salida ${step.maneuver.exit}` : '';
+                return `En la rotonda${exit}${street}`;
+            }
+            if (type === 'turn' || type === 'end of road' || type === 'fork') {
+                return `Gira ${dirText}${street}`.trim();
+            }
+            if (type === 'merge' || type === 'on ramp' || type === 'off ramp') {
+                return `Incorpórate ${dirText}${street}`.trim();
+            }
+            return `Continúa ${dirText || 'recto'}${street}`.trim();
+        }
+
+        function getManeuverArrow(type, modifier) {
+            if (type === 'arrive') return '🏁';
+            if (type === 'roundabout' || type === 'rotary') return '🔄';
+            if (modifier.includes('left')) return '↰';
+            if (modifier.includes('right')) return '↱';
+            if (modifier === 'uturn') return '↩';
+            return '⬆';
+        }
+
+        function renderNavigationStepsUI() {
+            const trip = getActiveTrip();
+            const section = document.getElementById('navigation-guide-section');
+            const listEl = document.getElementById('nav-steps-list');
+            const summaryEl = document.getElementById('nav-approach-summary');
+            const gmapsBtn = document.getElementById('btn-open-gmaps');
+            const wazeBtn = document.getElementById('btn-open-waze');
+
+            const validWaypoints = trip.waypoints.filter(w => w.lat !== null && w.lng !== null);
+            if (validWaypoints.length < 2) {
+                section.classList.add('hidden');
+                return;
+            }
+
+            section.classList.remove('hidden');
+
+            const originParam = userLiveCoords
+                ? `${userLiveCoords.lat},${userLiveCoords.lng}`
+                : `${validWaypoints[0].lat},${validWaypoints[0].lng}`;
+            const destStop = validWaypoints[validWaypoints.length - 1];
+            const destParam = `${destStop.lat},${destStop.lng}`;
+
+            const middleStops = userLiveCoords
+                ? validWaypoints.slice(0, -1)
+                : validWaypoints.slice(1, -1);
+
+            let gmapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(originParam)}&destination=${encodeURIComponent(destParam)}&travelmode=driving`;
+            if (middleStops.length > 0) {
+                const wpStr = middleStops.map(w => `${w.lat},${w.lng}`).join('|');
+                gmapsUrl += `&waypoints=${encodeURIComponent(wpStr)}`;
+            }
+            gmapsBtn.href = gmapsUrl;
+
+            // Waze navega hacia la siguiente parada inmediata (A1 o destino)
+            const nextNavStop = validWaypoints[0];
+            wazeBtn.href = `https://waze.com/ul?ll=${nextNavStop.lat},${nextNavStop.lng}&navigate=yes`;
+
+            if (trip.approachInfo) {
+                if (trip.approachInfo.atStart) {
+                    summaryEl.textContent = 'Ya estás en el inicio A1 • Línea naranja marca la carrera';
+                } else {
+                    summaryEl.textContent = `Desde tu GPS hasta A1: ${trip.approachInfo.distKm.toFixed(1)} km (~${trip.approachInfo.durMin} min) en línea celeste`;
+                }
+            } else {
+                summaryEl.textContent = 'Activa "Mi GPS" para ver cómo llegar desde donde estás hasta A1';
+            }
+
+            listEl.innerHTML = '';
+            (trip.routeSteps || []).forEach(step => {
+                const row = document.createElement('div');
+                if (step.isLegHeader) {
+                    row.className = 'px-3.5 py-2 bg-slate-900/95 flex items-center justify-between text-[11px] font-extrabold text-amber-400';
+                    row.innerHTML = `<span>${escapeHtml(step.title)}</span><span class="text-slate-400 font-semibold">${escapeHtml(step.subtitle)}</span>`;
+                } else {
+                    const arrow = getManeuverArrow(step.maneuverType, step.modifier);
+                    const distLabel = step.distanceMeters >= 1000
+                        ? `${(step.distanceMeters / 1000).toFixed(1)} km`
+                        : `${step.distanceMeters} m`;
+                    row.className = 'px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-xs';
+                    row.innerHTML = `
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <div class="w-7 h-7 rounded-lg bg-slate-800 text-sky-400 font-bold flex items-center justify-center shrink-0">
+                                ${arrow}
+                            </div>
+                            <div class="min-w-0">
+                                <p class="font-semibold text-slate-100 truncate">${escapeHtml(step.instruction)}</p>
+                                <p class="text-[10px] text-slate-400 truncate">${escapeHtml(step.street)}</p>
+                            </div>
+                        </div>
+                        <span class="text-[11px] font-bold text-slate-300 bg-slate-900 px-2 py-0.5 rounded-md border border-slate-800 shrink-0">${distLabel}</span>
+                    `;
+                }
+                listEl.appendChild(row);
+            });
+        }
+
+        function fitRouteBounds() {
+            if (!map) return;
+            const layers = [];
+            if (routePolyline) layers.push(routePolyline);
+            if (approachPolyline) layers.push(approachPolyline);
+            Object.values(stopMarkers).forEach(m => layers.push(m));
+            if (userGpsMarker) layers.push(userGpsMarker);
+
+            if (layers.length > 0) {
+                const group = L.featureGroup(layers);
+                map.fitBounds(group.getBounds(), { padding: [45, 45] });
+            }
+        }
+
+        /* =========================================================================
+         * BÚSQUEDA DE DIRECCIONES (NOMINATIM BOLIVIA)
+         * ========================================================================= */
+
+        async function searchAddressForStop(query, dropdownId, stopId) {
+            const dropdown = document.getElementById(dropdownId);
+            if (!dropdown) return;
+
+            dropdown.innerHTML = `<div class="p-3 text-xs text-slate-400">Buscando "${escapeHtml(query)}" en Bolivia...</div>`;
+            dropdown.classList.remove('hidden');
+
+            try {
+                const viewbox = '-63.35,-17.65,-63.00,-17.92';
+                const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=bo&viewbox=${viewbox}&limit=5`;
+                const res = await fetch(url, { headers: { 'Accept-Language': 'es' } });
+                const results = await res.json();
+
+                if (!results || results.length === 0) {
+                    dropdown.innerHTML = `<div class="p-3 text-xs text-slate-400">Sin resultados. Toca directamente en el mapa.</div>`;
+                    return;
+                }
+
+                dropdown.innerHTML = '';
+                results.forEach(item => {
+                    const shortName = item.display_name.split(',').slice(0, 3).join(', ');
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'w-full text-left px-3 py-2.5 hover:bg-slate-800 border-b border-slate-800/80 last:border-0 transition flex items-start gap-2';
+                    btn.innerHTML = `
+                        <span class="text-amber-400 text-xs mt-0.5">📍</span>
+                        <span class="text-xs text-slate-200 line-clamp-2">${escapeHtml(shortName)}</span>
+                    `;
+                    btn.addEventListener('click', () => {
+                        dropdown.classList.add('hidden');
+                        setStopCoordinates(stopId, parseFloat(item.lat), parseFloat(item.lon), shortName, true);
+                    });
+                    dropdown.appendChild(btn);
+                });
+            } catch (e) {
+                dropdown.classList.add('hidden');
+            }
+        }
+
+        async function reverseGeocode(lat, lng) {
+            try {
+                const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=17`;
+                const res = await fetch(url, { headers: { 'Accept-Language': 'es' } });
+                const data = await res.json();
+                if (data && data.display_name) {
+                    return data.display_name.split(',').slice(0, 2).join(', ');
+                }
+            } catch (e) { /* Silencioso */ }
+            return null;
+        }
+
+        /* =========================================================================
+         * CRONÓMETRO DE ESPERA EN TIEMPO REAL (12 MIN GRATIS DE CORTESÍA)
+         * ========================================================================= */
+
+        function updateWaitStopSelector() {
+            const trip = getActiveTrip();
+            const select = document.getElementById('wait-stop-selector');
+            const labeledList = getLabeledWaypoints(trip);
+            const currentVal = trip.waitSelectedStopLabel || select.value;
+
+            select.innerHTML = '';
+            labeledList.forEach(wp => {
+                const shortDesc = wp.name ? ` (${wp.name.slice(0, 18)})` : '';
+                const opt = document.createElement('option');
+                opt.value = wp.label;
+                opt.textContent = `${wp.label} - ${wp.roleName}${shortDesc}`;
+                select.appendChild(opt);
+            });
+
+            if ([...select.options].some(o => o.value === currentVal)) {
+                select.value = currentVal;
+            }
+            trip.waitSelectedStopLabel = select.value;
+        }
+
+        function getLiveElapsedSeconds(trip = getActiveTrip()) {
+            let total = trip.waitBaseSeconds || 0;
+            if (trip.waitRunning && trip.waitStartedAt) {
+                total += Math.floor((Date.now() - trip.waitStartedAt) / 1000);
+            }
+            return Math.max(0, total);
+        }
+
+        function startGlobalBackgroundTicker() {
+            if (globalTickInterval) clearInterval(globalTickInterval);
+            globalTickInterval = setInterval(() => {
+                if (appState.activeTripId !== 'ledger') {
+                    const activeTrip = getActiveTrip();
+                    if (activeTrip && activeTrip.waitRunning) {
+                        updateWaitUI();
+                        recalculateAll();
+                    }
+                }
+                if (appState.trips.trip1.waitRunning || appState.trips.trip2.waitRunning) {
+                    updateBothTabsBadges();
+                }
+            }, 1000);
+        }
+
+        function toggleWaitTimer() {
+            const trip = getActiveTrip();
+            if (trip.waitRunning) {
+                pauseWaitTimer(trip);
+            } else {
+                startWaitTimer(trip);
+            }
+            saveAllToStorage();
+        }
+
+        function startWaitTimer(trip = getActiveTrip()) {
+            if (trip.waitRunning) return;
+            trip.waitRunning = true;
+            trip.waitStartedAt = Date.now();
+            updateWaitButtonVisuals();
+        }
+
+        function pauseWaitTimer(trip = getActiveTrip()) {
+            if (!trip.waitRunning) return;
+            trip.waitBaseSeconds = getLiveElapsedSeconds(trip);
+            trip.waitRunning = false;
+            trip.waitStartedAt = null;
+            updateWaitButtonVisuals();
+            updateWaitUI();
+            recalculateAll();
+        }
+
+        function updateWaitButtonVisuals() {
+            const trip = getActiveTrip();
+            const btn = document.getElementById('btn-wait-toggle');
+            const text = document.getElementById('text-wait-toggle');
+            if (!btn || !text) return;
+
+            if (trip.waitRunning) {
+                btn.className = 'col-span-6 flex items-center justify-center gap-1.5 py-3 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow-lg shadow-amber-500/20 transition active:scale-95';
+                text.textContent = '⏸ Pausar Espera';
+            } else {
+                btn.className = 'col-span-6 flex items-center justify-center gap-1.5 py-3 px-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs shadow-lg shadow-cyan-500/20 transition active:scale-95';
+                text.textContent = getLiveElapsedSeconds(trip) > 0 ? '▶ Reanudar Espera' : '▶ Iniciar Espera (Llegué)';
+            }
+        }
+
+        function saveCurrentStopWaitRecord() {
+            const trip = getActiveTrip();
+            const elapsedSec = getLiveElapsedSeconds(trip);
+            if (elapsedSec <= 0) {
+                showToast('Inicia el cronómetro antes de guardar la parada.', 'warning');
+                return;
+            }
+
+            pauseWaitTimer(trip);
+            const stopLabel = document.getElementById('wait-stop-selector').value;
+            trip.waitSavedRecords.push({
+                stopLabel,
+                seconds: elapsedSec
+            });
+
+            trip.waitBaseSeconds = 0;
+            trip.waitStartedAt = null;
+            updateWaitButtonVisuals();
+            updateWaitUI();
+            recalculateAll();
+            saveAllToStorage();
+            showToast(`Espera de ${formatMMSS(elapsedSec)} guardada en ${stopLabel}.`, 'success');
+        }
+
+        function resetCurrentWaitTimer() {
+            const trip = getActiveTrip();
+            pauseWaitTimer(trip);
+            trip.waitBaseSeconds = 0;
+            trip.waitStartedAt = null;
+            updateWaitButtonVisuals();
+            updateWaitUI();
+            recalculateAll();
+            saveAllToStorage();
+        }
+
+        function computeWaitChargeForTrip(trip = getActiveTrip()) {
+            const freeMins = Math.max(0, Number(appState.config.freeWaitMins) || 12);
+            const ratePerMin = Math.max(0, Number(appState.config.waitPerMin) || 0);
+            const freeSecs = freeMins * 60;
+            const liveSecs = getLiveElapsedSeconds(trip);
+            const manualSecs = (Math.max(0, Number(trip.waitManualMinutes) || 0)) * 60;
+
+            let totalPaidMinutes = 0;
+
+            if (trip.waitPolicy === 'per_stop') {
+                trip.waitSavedRecords.forEach(rec => {
+                    if (rec.seconds > freeSecs) {
+                        totalPaidMinutes += Math.ceil((rec.seconds - freeSecs) / 60);
+                    }
+                });
+                const activeSecs = liveSecs + manualSecs;
+                if (activeSecs > freeSecs) {
+                    totalPaidMinutes += Math.ceil((activeSecs - freeSecs) / 60);
+                }
+            } else {
+                const savedTotalSecs = trip.waitSavedRecords.reduce((acc, r) => acc + r.seconds, 0);
+                const grandTotalSecs = savedTotalSecs + liveSecs + manualSecs;
+                if (grandTotalSecs > freeSecs) {
+                    totalPaidMinutes = Math.ceil((grandTotalSecs - freeSecs) / 60);
+                }
+            }
+
+            return {
+                paidMinutes: totalPaidMinutes,
+                waitCost: totalPaidMinutes * ratePerMin,
+                liveSecs,
+                manualSecs
+            };
+        }
+
+        function updateWaitUI() {
+            const trip = getActiveTrip();
+            const freeMins = Math.max(0, Number(appState.config.freeWaitMins) || 12);
+            const freeSecs = freeMins * 60;
+            const liveSecs = getLiveElapsedSeconds(trip);
+            const waitCalc = computeWaitChargeForTrip(trip);
+
+            document.getElementById('wait-timer-display').textContent = formatMMSS(liveSecs);
+
+            const savedTotalSecs = trip.waitSavedRecords.reduce((acc, r) => acc + r.seconds, 0);
+            const savedTotalMins = Math.floor(savedTotalSecs / 60);
+            document.getElementById('wait-accumulated-badge').textContent = `${savedTotalMins} min (${trip.waitSavedRecords.length} paradas)`;
+
+            const card = document.getElementById('wait-status-card');
+            const pill = document.getElementById('wait-state-pill');
+            const substatus = document.getElementById('wait-substatus-text');
+            const progressBar = document.getElementById('wait-progress-bar');
+
+            const pct = freeSecs > 0 ? Math.min(100, (liveSecs / freeSecs) * 100) : 100;
+            progressBar.style.width = `${pct}%`;
+
+            if (liveSecs <= freeSecs) {
+                const rem = freeSecs - liveSecs;
+                card.className = 'bg-slate-950 border border-emerald-500/35 rounded-2xl p-3.5 transition-colors duration-300';
+                pill.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+                pill.textContent = `Tiempo de cortesía gratis (${freeMins} min)`;
+                substatus.className = 'text-xs font-semibold text-emerald-400';
+                substatus.textContent = `Quedan ${formatMMSS(rem)} gratis`;
+                progressBar.className = 'h-full bg-emerald-400 transition-all duration-300';
+            } else {
+                const extraSecs = liveSecs - freeSecs;
+                const extraMinsCharged = Math.ceil(extraSecs / 60);
+                card.className = 'bg-slate-950 border border-rose-500/60 rounded-2xl p-3.5 transition-colors duration-300';
+                pill.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider bg-rose-500/20 text-rose-400 border border-rose-500/40';
+                pill.textContent = '⚠️ Tiempo Gratis Agotado • Cobrando';
+                substatus.className = 'text-xs font-bold text-rose-400';
+                substatus.textContent = `+${formatMMSS(extraSecs)} excedente (${extraMinsCharged} min)`;
+                progressBar.className = 'h-full bg-rose-500 transition-all duration-300';
+            }
+
+            document.getElementById('wait-total-cost-display').textContent = waitCalc.waitCost.toFixed(2);
+            document.getElementById('wait-paid-mins-label').textContent = `${waitCalc.paidMinutes} min pagados`;
+        }
+
+        function formatMMSS(totalSeconds) {
+            const mins = Math.floor(totalSeconds / 60);
+            const secs = totalSeconds % 60;
+            return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        }
+
+        /* =========================================================================
+         * CÁLCULO DE TARIFA Y DESGLOSE INTERNO
+         * ========================================================================= */
+
+        function computeTripTotalPrice(trip) {
+            const cfg = appState.config;
+            const validWaypointsCount = trip.waypoints.filter(w => w.lat !== null && w.lng !== null).length;
+            const waitData = computeWaitChargeForTrip(trip);
+
+            if (validWaypointsCount < 2 || trip.routeDistanceKm <= 0) {
+                const onlyWaitTotal = Math.ceil(waitData.waitCost);
+                return {
+                    total: onlyWaitTotal,
+                    effectiveDist: 0,
+                    effectiveDuration: 0,
+                    extraStopsCount: 0,
+                    extraStopsCost: 0,
+                    helperExtra: 0,
+                    waitData
+                };
+            }
+
+            const distMult = trip.isRoundTrip ? 2 : 1;
+            const effectiveDist = trip.routeDistanceKm * distMult;
+            const effectiveDuration = trip.routeDurationMin * distMult;
+
+            const extraStopsCount = Math.max(0, validWaypointsCount - 2);
+            const extraStopsCost = extraStopsCount * cfg.extraStopFee;
+
+            let subtotal = cfg.baseFare
+                + (effectiveDist * cfg.perKm)
+                + (effectiveDuration * cfg.perMin)
+                + extraStopsCost;
+
+            if (trip.isSurge) subtotal *= cfg.surgeMult;
+
+            const helperExtra = trip.hasHelper ? cfg.helperFee : 0;
+            subtotal += helperExtra + waitData.waitCost;
+
+            const finalClientPrice = Math.max(cfg.minFare, Math.ceil(subtotal));
+
+            return {
+                total: finalClientPrice,
+                effectiveDist,
+                effectiveDuration,
+                extraStopsCount,
+                extraStopsCost,
+                helperExtra,
+                waitData
+            };
+        }
+
+        function updateBothTabsBadges() {
+            ['trip1', 'trip2'].forEach(id => {
+                const t = appState.trips[id];
+                const calc = computeTripTotalPrice(t);
+                t.totalPrice = calc.total;
+                const badge = document.getElementById(`tab-badge-${id}`);
+                if (badge) {
+                    const timerIndicator = t.waitRunning ? '⏱️ ' : '';
+                    badge.textContent = `${timerIndicator}Bs ${calc.total}`;
+                }
+            });
+
+            const ledgerBadge = document.getElementById('tab-badge-ledger');
+            if (ledgerBadge) ledgerBadge.textContent = `${appState.ledger.length}`;
+        }
+
+        function recalculateAll() {
+            const trip = getActiveTrip();
+            const cfg = appState.config;
+            const calc = computeTripTotalPrice(trip);
+            trip.totalPrice = calc.total;
+
+            updateBothTabsBadges();
+
+            const multBadge = document.getElementById('active-multiplier-badge');
+            if (trip.isSurge) {
+                multBadge.textContent = `Tarifa Dinámica (${cfg.surgeMult}x)`;
+                multBadge.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30';
+            } else {
+                multBadge.textContent = 'Tarifa Normal (1.0x)';
+                multBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300';
+            }
+
+            if (calc.effectiveDist <= 0) {
+                document.getElementById('display-distance').textContent = '0.0';
+                document.getElementById('display-duration').textContent = '0';
+                document.getElementById('display-total-price').textContent = calc.total.toFixed(2);
+                document.getElementById('price-breakdown-summary').textContent = calc.total > 0
+                    ? `Espera cobrable: Bs ${calc.waitData.waitCost.toFixed(2)} • Fija ruta A → B`
+                    : 'Fija al menos un Punto A y un Punto B para calcular';
+                updateFinancialPanel(0, 0, 0);
+                return;
+            }
+
+            document.getElementById('display-distance').textContent = calc.effectiveDist.toFixed(1);
+            document.getElementById('display-duration').textContent = calc.effectiveDuration;
+            document.getElementById('display-total-price').textContent = calc.total.toFixed(2);
+
+            const parts = [
+                `Base Bs ${cfg.baseFare}`,
+                `${calc.effectiveDist.toFixed(1)} km`
+            ];
+            if (calc.extraStopsCount > 0) parts.push(`+${calc.extraStopsCount} parada(s) extra`);
+            if (calc.waitData.paidMinutes > 0) parts.push(`Espera +${calc.waitData.paidMinutes}m (Bs ${calc.waitData.waitCost.toFixed(0)})`);
+            if (trip.hasHelper) parts.push(`Ayudante +Bs ${cfg.helperFee}`);
+            if (trip.isRoundTrip) parts.push('Ida y vuelta');
+
+            document.getElementById('price-breakdown-summary').textContent = parts.join(' • ');
+            updateFinancialPanel(calc.total, calc.effectiveDist, calc.helperExtra);
+        }
+
+        function updateFinancialPanel(totalClientPrice, distanceKm, helperCost) {
+            const cfg = appState.config;
+
+            if (totalClientPrice <= 0 || distanceKm <= 0) {
+                document.getElementById('fin-fuel-cost').textContent = '0.00';
+                document.getElementById('fin-liters').textContent = '0.00';
+                document.getElementById('fin-net-profit').textContent = '0.00';
+                document.getElementById('fin-owner-share').textContent = '0.00';
+                document.getElementById('fin-driver-share').textContent = '0.00';
+                return;
+            }
+
+            const litersUsed = cfg.fuelEfficiency > 0 ? (distanceKm / cfg.fuelEfficiency) : 0;
+            const fuelCost = litersUsed * cfg.fuelPrice;
+            const netProfit = Math.max(0, totalClientPrice - fuelCost - helperCost);
+            const halfShare = netProfit * 0.5;
+
+            document.getElementById('fin-liters').textContent = litersUsed.toFixed(2);
+            document.getElementById('fin-fuel-cost').textContent = fuelCost.toFixed(2);
+            document.getElementById('fin-net-profit').textContent = netProfit.toFixed(2);
+            document.getElementById('fin-owner-share').textContent = halfShare.toFixed(2);
+            document.getElementById('fin-driver-share').textContent = halfShare.toFixed(2);
+        }
+
+        function updateUILabels() {
+            const cfg = appState.config;
+            document.getElementById('label-helper-fee').textContent = cfg.helperFee.toFixed(0);
+            document.getElementById('label-surge-mult').textContent = cfg.surgeMult.toFixed(2);
+            document.getElementById('label-free-wait-mins').textContent = cfg.freeWaitMins;
+            document.getElementById('label-wait-rate').textContent = cfg.waitPerMin.toFixed(2);
+            document.getElementById('fin-config-summary').textContent = `${cfg.fuelEfficiency} km/L @ Bs ${cfg.fuelPrice.toFixed(2)}/L`;
+        }
+
+        function copyQuoteForWhatsApp() {
+            const trip = getActiveTrip();
+            const labeledValid = getLabeledWaypoints(trip).filter(w => w.lat !== null);
+            const calc = computeTripTotalPrice(trip);
+            const tripLabel = appState.activeTripId === 'trip1' ? 'Carrera 1' : 'Carrera 2';
+
+            if (calc.total <= 0) {
+                showToast('Calcula primero una ruta válida antes de copiar.', 'warning');
+                return;
+            }
+
+            const itineraryLines = labeledValid.map(wp => {
+                const icon = wp.type === 'pickup' ? '🟢' : '🔴';
+                return `${icon} *${wp.label} (${wp.roleName}):* ${wp.name}`;
+            }).join('\n');
+
+            const extras = [];
+            if (trip.hasHelper) extras.push('Con ayudante de carga');
+            if (trip.isRoundTrip) extras.push('Viaje ida y vuelta');
+            if (trip.isSurge) extras.push('Horario alta demanda / lluvia');
+            if (calc.waitData.paidMinutes > 0) extras.push(`Espera excedente (${calc.waitData.paidMinutes} min tras ${appState.config.freeWaitMins} min gratis)`);
+            const extrasLine = extras.length > 0 ? `\n✨ *Extras:* ${extras.join(', ')}` : '';
+
+            const message = `🚚 *COTIZACIÓN DE FLETE (${tripLabel})*\n\n` +
+                `${itineraryLines}\n` +
+                `🛣️ *Distancia total:* ${calc.effectiveDist.toFixed(1)} km (~${calc.effectiveDuration} min)` +
+                `${extrasLine}\n\n` +
+                `💵 *TOTAL A COBRAR:* *Bs ${calc.total.toFixed(2)}*\n` +
+                `_(Incluye ${appState.config.freeWaitMins} min gratis de espera por parada)_`;
+
+            const textArea = document.createElement('textarea');
+            textArea.value = message;
+            textArea.style.position = 'fixed';
+            textArea.style.left = '-9999px';
+            document.body.appendChild(textArea);
+            textArea.select();
+
+            try {
+                document.execCommand('copy');
+                showToast(`¡Cotización de ${tripLabel} copiada para WhatsApp!`, 'success');
+            } catch (err) {
+                showToast('No se pudo copiar automáticamente.', 'error');
+            } finally {
+                document.body.removeChild(textArea);
+            }
+        }
+
+        /* =========================================================================
+         * REGISTRO INMUTABLE DE INGRESOS (SIN BORRADO) & CÓDIGO QR DINÁMICO
+         * ========================================================================= */
+
+        function computeSimpleIntegrityHash(str) {
+            let hash = 2166136261;
+            for (let i = 0; i < str.length; i++) {
+                hash ^= str.charCodeAt(i);
+                hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
+            }
+            return (hash >>> 0).toString(16).toUpperCase().padStart(8, '0');
+        }
+
+        function completeAndRecordCurrentTrip() {
+            const trip = getActiveTrip();
+            const labeledValid = getLabeledWaypoints(trip).filter(w => w.lat !== null);
+            const calc = computeTripTotalPrice(trip);
+
+            if (calc.total <= 0 || labeledValid.length < 2) {
+                showToast('Calcula primero una carrera válida (Punto A y Punto B) antes de guardarla.', 'warning');
+                return;
+            }
+
+            if (trip.waitRunning) pauseWaitTimer(trip);
+
+            const cfg = appState.config;
+            const litersUsed = cfg.fuelEfficiency > 0 ? (calc.effectiveDist / cfg.fuelEfficiency) : 0;
+            const fuelCost = Number((litersUsed * cfg.fuelPrice).toFixed(2));
+            const netProfit = Number(Math.max(0, calc.total - fuelCost - calc.helperExtra).toFixed(2));
+            const ownerShare = Number((netProfit * 0.5).toFixed(2));
+            const driverShare = Number((netProfit * 0.5).toFixed(2));
+
+            const now = new Date();
+            const correlativeNum = appState.ledger.length + 1;
+            const folio = `#${String(correlativeNum).padStart(3, '0')}`;
+
+            const routeSummary = labeledValid.map(w => `${w.label}: ${w.name}`).join(' → ');
+            const shortRoute = labeledValid.map(w => `${w.label}(${w.name.split(',')[0]})`).join(' → ');
+
+            const prevHash = appState.ledger.length > 0
+                ? appState.ledger[appState.ledger.length - 1].hash
+                : 'GENESIS';
+
+            const recordBase = {
+                folio,
+                timestamp: now.toISOString(),
+                dateStr: now.toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+                timeStr: now.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' }),
+                routeSummary,
+                shortRoute,
+                distanceKm: Number(calc.effectiveDist.toFixed(1)),
+                durationMin: calc.effectiveDuration,
+                waitPaidMin: calc.waitData.paidMinutes,
+                waitCost: Number(calc.waitData.waitCost.toFixed(2)),
+                hasHelper: !!trip.hasHelper,
+                isSurge: !!trip.isSurge,
+                isRoundTrip: !!trip.isRoundTrip,
+                grossTotal: Number(calc.total.toFixed(2)),
+                fuelCost,
+                netProfit,
+                ownerShare,
+                driverShare
+            };
+
+            const integrityHash = computeSimpleIntegrityHash(JSON.stringify(recordBase) + '|' + prevHash);
+            const sealedEntry = { ...recordBase, hash: integrityHash };
+
+            // Solo append: jamás se borra ni sobrescribe ningún registro previo
+            appState.ledger.push(sealedEntry);
+
+            const currentTab = appState.activeTripId;
+            appState.trips[currentTab] = createDefaultTripState();
+            saveAllToStorage();
+
+            showToast(`¡Carrera ${folio} (Bs ${sealedEntry.grossTotal.toFixed(2)}) sellada y añadida al QR!`, 'success');
+            switchTripTab('ledger');
+        }
+
+        function buildShareableQRReportUrl(recordsList = appState.ledger) {
+            const baseUrl = window.location.href.split('#')[0].split('?')[0];
+
+            const compactRecords = recordsList.map(r => ({
+                f: r.folio,
+                d: r.dateStr,
+                t: r.timeStr,
+                r: r.shortRoute || r.routeSummary,
+                k: r.distanceKm,
+                w: r.waitPaidMin || 0,
+                g: r.grossTotal,
+                c: r.fuelCost,
+                n: r.netProfit,
+                o: r.ownerShare,
+                ch: r.driverShare,
+                h: r.hash
+            }));
+
+            const payload = {
+                v: 1,
+                gen: new Date().toLocaleString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+                items: compactRecords
+            };
+
+            const jsonStr = JSON.stringify(payload);
+            const encoded = btoa(unescape(encodeURIComponent(jsonStr)))
+                .replace(/\+/g, '-')
+                .replace(/\//g, '_')
+                .replace(/=+$/, '');
+
+            return `${baseUrl}#reporte=${encoded}`;
+        }
+
+        function checkIncomingQRReportFromHash() {
+            const hash = window.location.hash || '';
+            if (!hash.startsWith('#reporte=')) return false;
+
+            const encoded = hash.slice('#reporte='.length);
+            if (!encoded) return false;
+
+            try {
+                let base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+                while (base64.length % 4 !== 0) base64 += '=';
+                const jsonStr = decodeURIComponent(escape(atob(base64)));
+
+                const parsed = JSON.parse(jsonStr);
+                if (parsed && Array.isArray(parsed.items)) {
+                    const expandedRecords = parsed.items.map(item => ({
+                        folio: item.f,
+                        dateStr: item.d,
+                        timeStr: item.t,
+                        routeSummary: item.r,
+                        shortRoute: item.r,
+                        distanceKm: Number(item.k) || 0,
+                        waitPaidMin: Number(item.w) || 0,
+                        grossTotal: Number(item.g) || 0,
+                        fuelCost: Number(item.c) || 0,
+                        netProfit: Number(item.n) || 0,
+                        ownerShare: Number(item.o) || 0,
+                        driverShare: Number(item.ch) || 0,
+                        hash: item.h || 'VERIFICADO'
+                    }));
+
+                    appState.auditReportData = {
+                        generatedAt: parsed.gen || 'Sincronizado',
+                        records: expandedRecords
+                    };
+
+                    document.getElementById('audit-mode-banner').classList.remove('hidden');
+                    document.getElementById('audit-banner-subtitle').textContent =
+                        `Generado: ${appState.auditReportData.generatedAt} • ${expandedRecords.length} carrera(s) registrada(s)`;
+                    document.getElementById('main-header').classList.add('hidden');
+                    document.getElementById('view-trips-workspace').classList.add('hidden');
+                    document.getElementById('view-ledger-qr').classList.remove('hidden');
+
+                    renderLedgerAndQRView(expandedRecords, true);
+                    return true;
+                }
+            } catch (e) {
+                console.error('Error decodificando reporte QR:', e);
+                showToast('El enlace QR está incompleto o dañado.', 'error');
+            }
+            return false;
+        }
+
+        function renderLedgerAndQRView(records = appState.ledger, isAuditMode = false) {
+            const todayStr = new Date().toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+            let totalGross = 0;
+            let todayGross = 0;
+            let todayCount = 0;
+            let totalKm = 0;
+            let totalFuel = 0;
+            let totalOwner = 0;
+            let totalDriver = 0;
+
+            records.forEach(r => {
+                totalGross += r.grossTotal || 0;
+                totalKm += r.distanceKm || 0;
+                totalFuel += r.fuelCost || 0;
+                totalOwner += r.ownerShare || 0;
+                totalDriver += r.driverShare || 0;
+
+                if (r.dateStr === todayStr) {
+                    todayGross += r.grossTotal || 0;
+                    todayCount += 1;
+                }
+            });
+
+            document.getElementById('ledger-stat-gross').textContent = totalGross.toFixed(2);
+            document.getElementById('ledger-stat-count').textContent = records.length;
+            document.getElementById('ledger-stat-today').textContent = todayGross.toFixed(2);
+            document.getElementById('ledger-stat-today-count').textContent = todayCount;
+            document.getElementById('ledger-stat-km').textContent = totalKm.toFixed(1);
+            document.getElementById('ledger-stat-owner').textContent = totalOwner.toFixed(2);
+            document.getElementById('ledger-stat-driver').textContent = totalDriver.toFixed(2);
+            document.getElementById('ledger-stat-fuel').textContent = totalFuel.toFixed(2);
+
+            document.getElementById('ledger-main-title').textContent = isAuditMode
+                ? 'Reporte Auditado de Ingresos (Escaneado vía QR)'
+                : 'Libro Mayor Inmutable de Ingresos';
+
+            // Generar / Actualizar Código QR nativamente en Canvas
+            const shareUrl = buildShareableQRReportUrl(records);
+            const canvas = document.getElementById('dynamic-qr-canvas');
+            const qrTag = document.getElementById('qr-version-tag');
+            qrTag.textContent = `${records.length} CARRERA(S) • BS ${totalGross.toFixed(0)}`;
+
+            try {
+                NativeQR.drawToCanvas(canvas, shareUrl, 220);
+            } catch (qrErr) {
+                console.error('Error dibujando QR:', qrErr);
+            }
+
+            const listEl = document.getElementById('ledger-entries-list');
+            listEl.innerHTML = '';
+
+            if (records.length === 0) {
+                listEl.innerHTML = `
+                    <div class="bg-slate-900/70 border border-dashed border-slate-800 rounded-2xl p-6 text-center space-y-2">
+                        <p class="text-2xl">📭</p>
+                        <p class="text-xs font-bold text-slate-300">Aún no hay carreras registradas</p>
+                        <p class="text-[11px] text-slate-400">Calcula una carrera en Carrera 1 o Carrera 2 y pulsa "✓ Completar y Guardar Ingreso".</p>
+                    </div>
+                `;
+                return;
+            }
+
+            [...records].reverse().forEach(entry => {
+                const card = document.createElement('div');
+                card.className = 'bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-2 shadow';
+                card.innerHTML = `
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <span class="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-400 border border-amber-500/30 text-xs font-black">
+                                ${escapeHtml(entry.folio)}
+                            </span>
+                            <span class="text-xs font-semibold text-slate-300">${escapeHtml(entry.dateStr)} • ${escapeHtml(entry.timeStr)}</span>
+                        </div>
+                        <span class="text-base font-black text-emerald-400">Bs ${Number(entry.grossTotal).toFixed(2)}</span>
+                    </div>
+
+                    <p class="text-xs text-slate-200 font-medium leading-snug bg-slate-950/80 p-2 rounded-xl border border-slate-800/80">
+                        ${escapeHtml(entry.routeSummary)}
+                    </p>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 pt-0.5">
+                        <span>🛣️ ${entry.distanceKm} km ${entry.waitPaidMin > 0 ? `• ⏱️ +${entry.waitPaidMin}m espera` : ''}</span>
+                        <span>Dueño: <strong class="text-amber-400">Bs ${Number(entry.ownerShare).toFixed(2)}</strong> • Chofer: <strong class="text-sky-400">Bs ${Number(entry.driverShare).toFixed(2)}</strong></span>
+                    </div>
+
+                    <div class="flex items-center justify-between text-[10px] text-slate-500 border-t border-slate-800/70 pt-1.5">
+                        <span class="text-emerald-500/80 font-semibold">🔒 Registro inmutable</span>
+                        <span class="font-mono">Folio SHA: ${escapeHtml(entry.hash)}</span>
+                    </div>
+                `;
+                listEl.appendChild(card);
+            });
+
+            document.getElementById('ledger-last-sync-label').textContent =
+                `Actualizado: ${new Date().toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}`;
+        }
+
+        async function shareQRCodeAndReport() {
+            const records = appState.auditReportData ? appState.auditReportData.records : appState.ledger;
+            const shareUrl = buildShareableQRReportUrl(records);
+            const totalBs = records.reduce((acc, r) => acc + (r.grossTotal || 0), 0);
+            const canvas = document.getElementById('dynamic-qr-canvas');
+
+            if (navigator.share && canvas) {
+                try {
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+                    const file = new File([blob], `FletePro_SCZ_Reporte_${records.length}_carreras.png`, { type: 'image/png' });
+
+                    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                        await navigator.share({
+                            title: 'Reporte de Ingresos FletePro SCZ',
+                            text: `📊 Reporte verificado: ${records.length} carrera(s) • Total: Bs ${totalBs.toFixed(2)}. Escanea el QR o abre el enlace:`,
+                            url: shareUrl,
+                            files: [file]
+                        });
+                        return;
+                    } else {
+                        await navigator.share({
+                            title: 'Reporte de Ingresos FletePro SCZ',
+                            text: `📊 Reporte verificado: ${records.length} carrera(s) • Total: Bs ${totalBs.toFixed(2)}`,
+                            url: shareUrl
+                        });
+                        return;
+                    }
+                } catch (err) {
+                    if (err && err.name === 'AbortError') return;
+                }
+            }
+
+            copyReportLinkToClipboard();
+            downloadQRCodeImage();
+        }
+
+        function downloadQRCodeImage() {
+            const canvas = document.getElementById('dynamic-qr-canvas');
+            if (!canvas) return;
+            const records = appState.auditReportData ? appState.auditReportData.records : appState.ledger;
+            const link = document.createElement('a');
+            link.download = `FletePro_QR_Historial_${records.length}_carreras.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+            showToast('Imagen del Código QR descargada.', 'success');
+        }
+
+        function copyReportLinkToClipboard() {
+            const records = appState.auditReportData ? appState.auditReportData.records : appState.ledger;
+            const shareUrl = buildShareableQRReportUrl(records);
+
+            const textArea = document.createElement('textarea');
+            textArea.value = shareUrl;
+            textArea.style.position = 'fixed';
+            textArea.style.left = '-9999px';
+            document.body.appendChild(textArea);
+            textArea.select();
+
+            try {
+                document.execCommand('copy');
+                showToast('¡Enlace del reporte con todo el historial copiado!', 'success');
+            } catch (e) {
+                showToast('No se pudo copiar el enlace.', 'error');
+            } finally {
+                document.body.removeChild(textArea);
+            }
+        }
+
+        function resetCurrentTrip() {
+            if (appState.activeTripId === 'ledger') return;
+            const tripNum = appState.activeTripId === 'trip1' ? '1' : '2';
+            appState.trips[appState.activeTripId] = createDefaultTripState();
+            switchTripTab(appState.activeTripId);
+            saveAllToStorage();
+            showToast(`Carrera ${tripNum} limpiada. La otra carrera y tu Registro siguen intactos.`, 'info');
+        }
+
+        /* =========================================================================
+         * MODAL DE CONFIGURACIÓN DE TARIFAS Y EVENTOS GLOBALES
+         * ========================================================================= */
+
+        function openSettingsModal() {
+            const cfg = appState.config;
+            document.getElementById('cfg-base-fare').value = cfg.baseFare;
+            document.getElementById('cfg-per-km').value = cfg.perKm;
+            document.getElementById('cfg-per-min').value = cfg.perMin;
+            document.getElementById('cfg-min-fare').value = cfg.minFare;
+            document.getElementById('cfg-extra-stop-fee').value = cfg.extraStopFee;
+            document.getElementById('cfg-helper-fee').value = cfg.helperFee;
+            document.getElementById('cfg-surge-mult').value = cfg.surgeMult;
+            document.getElementById('cfg-free-wait-mins').value = cfg.freeWaitMins;
+            document.getElementById('cfg-wait-per-min').value = cfg.waitPerMin;
+            document.getElementById('cfg-fuel-efficiency').value = cfg.fuelEfficiency;
+            document.getElementById('cfg-fuel-price').value = cfg.fuelPrice;
+
+            document.getElementById('settings-modal').classList.remove('hidden');
+        }
+
+        function closeSettingsModal() {
+            document.getElementById('settings-modal').classList.add('hidden');
+        }
+
+        function saveSettingsFromModal() {
+            const parseNum = (id, fallback) => {
+                const v = parseFloat(document.getElementById(id).value);
+                return isNaN(v) || v < 0 ? fallback : v;
+            };
+
+            appState.config = {
+                baseFare: parseNum('cfg-base-fare', DEFAULT_CONFIG.baseFare),
+                perKm: parseNum('cfg-per-km', DEFAULT_CONFIG.perKm),
+                perMin: parseNum('cfg-per-min', DEFAULT_CONFIG.perMin),
+                minFare: parseNum('cfg-min-fare', DEFAULT_CONFIG.minFare),
+                extraStopFee: parseNum('cfg-extra-stop-fee', DEFAULT_CONFIG.extraStopFee),
+                helperFee: parseNum('cfg-helper-fee', DEFAULT_CONFIG.helperFee),
+                surgeMult: Math.max(1, parseNum('cfg-surge-mult', DEFAULT_CONFIG.surgeMult)),
+                freeWaitMins: parseNum('cfg-free-wait-mins', DEFAULT_CONFIG.freeWaitMins),
+                waitPerMin: parseNum('cfg-wait-per-min', DEFAULT_CONFIG.waitPerMin),
+                fuelEfficiency: Math.max(0.5, parseNum('cfg-fuel-efficiency', DEFAULT_CONFIG.fuelEfficiency)),
+                fuelPrice: parseNum('cfg-fuel-price', DEFAULT_CONFIG.fuelPrice)
+            };
+
+            saveAllToStorage();
+            updateUILabels();
+            updateWaitUI();
+            recalculateAll();
+            closeSettingsModal();
+            showToast('Tarifas actualizadas en ambas carreras.', 'success');
+        }
+
+        function bindGlobalEvents() {
+            document.querySelectorAll('.trip-tab-btn').forEach(btn => {
+                btn.addEventListener('click', () => switchTripTab(btn.dataset.trip));
+            });
+
+            document.getElementById('btn-live-gps').addEventListener('click', () => startLiveGpsTracking(true));
+
+            document.getElementById('btn-toggle-nav-steps').addEventListener('click', () => {
+                const listEl = document.getElementById('nav-steps-list');
+                const btnText = document.getElementById('nav-steps-btn-text');
+                const isHidden = listEl.classList.toggle('hidden');
+                btnText.textContent = isHidden ? 'Ver Calles' : 'Ocultar Calles';
+            });
+
+            document.getElementById('btn-complete-trip').addEventListener('click', completeAndRecordCurrentTrip);
+
+            document.getElementById('btn-share-qr').addEventListener('click', shareQRCodeAndReport);
+            document.getElementById('btn-download-qr').addEventListener('click', downloadQRCodeImage);
+            document.getElementById('btn-copy-report-link').addEventListener('click', copyReportLinkToClipboard);
+            document.getElementById('btn-exit-audit-mode').addEventListener('click', () => {
+                appState.auditReportData = null;
+                history.replaceState(null, '', window.location.pathname + window.location.search);
+                document.getElementById('audit-mode-banner').classList.add('hidden');
+                document.getElementById('main-header').classList.remove('hidden');
+                switchTripTab('trip1');
+            });
+
+            document.getElementById('btn-add-pair').addEventListener('click', addInterleavedPair);
+            document.getElementById('btn-add-pickup').addEventListener('click', () => addSingleStop('pickup'));
+            document.getElementById('btn-add-dropoff').addEventListener('click', () => addSingleStop('dropoff'));
+
+            document.getElementById('btn-fit-bounds').addEventListener('click', fitRouteBounds);
+            document.getElementById('btn-reset-route').addEventListener('click', resetCurrentTrip);
+
+            document.getElementById('btn-wait-toggle').addEventListener('click', toggleWaitTimer);
+            document.getElementById('btn-wait-save-stop').addEventListener('click', saveCurrentStopWaitRecord);
+            document.getElementById('btn-wait-reset').addEventListener('click', resetCurrentWaitTimer);
+
+            document.getElementById('wait-stop-selector').addEventListener('change', (e) => {
+                getActiveTrip().waitSelectedStopLabel = e.target.value;
+                saveAllToStorage();
+            });
+
+            document.getElementById('wait-policy-select').addEventListener('change', (e) => {
+                getActiveTrip().waitPolicy = e.target.value;
+                updateWaitUI();
+                recalculateAll();
+                saveAllToStorage();
+            });
+
+            const manualWaitInput = document.getElementById('input-manual-wait-mins');
+            manualWaitInput.addEventListener('input', (e) => {
+                getActiveTrip().waitManualMinutes = Math.max(0, parseInt(e.target.value, 10) || 0);
+                updateWaitUI();
+                recalculateAll();
+                saveAllToStorage();
+            });
+
+            document.getElementById('btn-manual-wait-minus').addEventListener('click', () => {
+                const trip = getActiveTrip();
+                trip.waitManualMinutes = Math.max(0, (trip.waitManualMinutes || 0) - 5);
+                manualWaitInput.value = trip.waitManualMinutes;
+                updateWaitUI();
+                recalculateAll();
+                saveAllToStorage();
+            });
+
+            document.getElementById('btn-manual-wait-plus').addEventListener('click', () => {
+                const trip = getActiveTrip();
+                trip.waitManualMinutes = (trip.waitManualMinutes || 0) + 5;
+                manualWaitInput.value = trip.waitManualMinutes;
+                updateWaitUI();
+                recalculateAll();
+                saveAllToStorage();
+            });
+
+            document.getElementById('toggle-helper').addEventListener('change', (e) => {
+                getActiveTrip().hasHelper = e.target.checked;
+                recalculateAll();
+                saveAllToStorage();
+            });
+            document.getElementById('toggle-surge').addEventListener('change', (e) => {
+                getActiveTrip().isSurge = e.target.checked;
+                recalculateAll();
+                saveAllToStorage();
+            });
+            document.getElementById('toggle-roundtrip').addEventListener('change', (e) => {
+                getActiveTrip().isRoundTrip = e.target.checked;
+                recalculateAll();
+                saveAllToStorage();
+            });
+
+            document.getElementById('btn-copy-whatsapp').addEventListener('click', copyQuoteForWhatsApp);
+
+            document.getElementById('btn-toggle-finance').addEventListener('click', () => {
+                const panel = document.getElementById('finance-panel');
+                const chevron = document.getElementById('icon-finance-chevron');
+                const isHidden = panel.classList.toggle('hidden');
+                chevron.classList.toggle('rotate-180', !isHidden);
+            });
+
+            document.getElementById('btn-toggle-settings').addEventListener('click', openSettingsModal);
+            document.getElementById('btn-close-settings').addEventListener('click', closeSettingsModal);
+            document.getElementById('btn-save-settings').addEventListener('click', saveSettingsFromModal);
+            document.getElementById('btn-restore-defaults').addEventListener('click', () => {
+                appState.config = { ...DEFAULT_CONFIG };
+                saveAllToStorage();
+                openSettingsModal();
+                updateUILabels();
+                updateWaitUI();
+                recalculateAll();
+                showToast('Tarifas restauradas a valores iniciales.', 'info');
+            });
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+
+            const colors = {
+                success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+                error: 'bg-rose-950/95 border-rose-500/50 text-rose-200',
+                warning: 'bg-amber-950/95 border-amber-500/50 text-amber-200',
+                info: 'bg-slate-900/95 border-slate-700 text-slate-200'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `px-4 py-3 rounded-2xl border shadow-xl backdrop-blur-md text-xs font-semibold flex items-center justify-between gap-2 transition-all duration-300 ${colors[type] || colors.info}`;
+            toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-8px)';
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+    </script>
+</body>
+</html>
+```
